@@ -33,7 +33,7 @@
 #asis,#asis-choices{
  --paper:#fff;--ink:#172a30;--line:#d5e1e0;--muted:#485d63;--wash:#f2f7f6;--accent:#00695d;--tint:#dff4ef;
  color-scheme:light;background:var(--paper)!important;color:var(--ink)!important;
- font:500 16px/1.5 system-ui,sans-serif!important;letter-spacing:normal!important;
+ font:500 16px/1.5 var(--asis-kwc-family,var(--mainFontFamily,sans-serif))!important;letter-spacing:normal!important;
  text-shadow:none!important;opacity:1!important;box-sizing:border-box;box-shadow:0 12px 55px #071e2938;
  border:1px solid var(--line)!important;border-radius:20px!important;margin:auto!important;
 }
@@ -71,7 +71,7 @@
 @media(prefers-color-scheme:dark){
  #asis,#asis-choices{color-scheme:dark;--paper:#192327;--ink:#f2faf9;--line:#425457;--wash:#243438;--muted:#b7ccca;--accent:#8ae5d4;--tint:#204d47}
 }
-#asis-transfer[open]{display:flex!important;flex-direction:column;gap:10px;background:#fff!important;color:#173136!important;position:fixed;inset:0;margin:auto;width:min(95vw,650px);height:86dvh;max-height:92dvh;overflow:auto;padding:15px;border:0;border-radius:18px;font:16px/1.45 system-ui;box-sizing:border-box;text-shadow:none}
+#asis-transfer[open]{display:flex!important;flex-direction:column;gap:10px;background:#fff!important;color:#173136!important;position:fixed;inset:0;margin:auto;width:min(95vw,650px);height:86dvh;max-height:92dvh;overflow:auto;padding:15px;border:0;border-radius:18px;font:16px/1.45 var(--asis-kwc-family,var(--mainFontFamily,sans-serif));box-sizing:border-box;text-shadow:none}
 #asis-transfer::backdrop{background:#11252aac}
 #asis-transfer :is(header,footer,section){display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 #asis-transfer :is(header,footer){justify-content:space-between}
@@ -110,3 +110,9 @@
 #asis .as-key section button{flex:auto;padding:7px 4px!important;border:1px solid var(--line);background:var(--paper);font-size:14px!important;min-height:42px}
 #asis .as-key section button:last-child{background:transparent;border:0}
 #asis .as-key small[role=status]{color:var(--accent)!important;font-weight:600}
+
+/* Keep UI sizing and icon glyphs independent of the chat font. */
+:is(#asis,#asis-choices,#asis-transfer,#asis-menu,#asis-open,#asis-badge),
+:is(#asis,#asis-choices,#asis-transfer,#asis-menu,#asis-open,#asis-badge) :where(button,input,textarea,select,option,label,summary,small,span,div,article,section,header,footer,b,strong,p,pre,code,a):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([class*="material-"]):not([class*="icon-"]) {
+    font-family:var(--asis-kwc-family,var(--mainFontFamily,inherit)) !important;
+}
