@@ -1,9 +1,9 @@
-import * as sheet from './sheet.js?v=070';
-import * as charm from './charm.js?v=070';
-import * as jev from './jev.js?v=070';
-import * as core from './core.js?v=070';
-import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=070';
-import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=070';
+import * as sheet from './sheet.js?v=071';
+import * as charm from './charm.js?v=071';
+import * as jev from './jev.js?v=071';
+import * as core from './core.js?v=071';
+import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=071';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=071';
 
 const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
 const ctx = () => SillyTavern.getContext(), c = ctx();
@@ -525,6 +525,31 @@ function world(p){
   btn(row,w.name+' 열기',async()=>{check();dlg.close();await x.openCharacterChat(w.key)});
   btn(row,'목록에서 제거',()=>{x.accountStorage.setItem(registry,JSON.stringify(names().filter(a=>a.key!==w.key)));render()});
  }
+ const panel=elm(dlg,'details');
+ const rule=state.secrecy||{};
+ elm(panel,'summary','비밀 유지 · '+(rule.enabled?'켜짐':'꺼짐'));
+ elm(panel,'small','이 세계선에서만 매번 주입합니다. 비밀을 아는 인물도 허용된 상대에게만 말할 수 있어요.');
+ const inputs={};
+ for(const [k,label] of Object.entries({topic:'비밀 내용',known:'이미 아는 사람',allowed:'누가 누구에게 공개할 수 있나요?'})){
+   elm(panel,'div',label);
+   inputs[k]=elm(panel,'textarea','',{rows:2,value:rule[k]||''});
+ }
+ const buttons=elm(panel,'section');
+ btn(buttons,'퀼렛 예시 채우기',()=>{
+   for(const k of Object.keys(inputs))inputs[k].value=core.packRule[k];
+ });
+ btn(buttons,'저장하고 켜기',async()=>{
+   if(id()!==key||x.chatMetadata!==ctx().chatMetadata)throw Error('채팅이 바뀌었어요.');
+   const next={enabled:true};
+   for(const [k,input] of Object.entries(inputs)){
+     next[k]=input.value.trim();
+     if(!next[k])throw Error('세 항목을 모두 입력하세요.');
+   }
+   if(await x.getTokenCountAsync(core.rulePrompt(next)) > opts.budget)throw Error('비밀 규칙을 줄이거나 주입 상한을 높여주세요.');
+   if(id()!==key||x.chatMetadata!==ctx().chatMetadata)throw Error('채팅이 바뀌었어요.');
+   await edit(d=>{d.secrecy=next});
+ });
+ if(rule.enabled)btn(buttons,'끄기',()=>edit(d=>{d.secrecy.enabled=false}));
  elm(dlg,'b','로어북 → 세계 설정');
  const books=x.getWorldInfoNames?.()||[];
  const row=elm(dlg,'section');

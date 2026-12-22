@@ -1,4 +1,4 @@
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=070';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=071';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];
@@ -346,7 +346,14 @@ function movement(rows, raw, map) {
   }
   return null;
 }
-const HEADER = '[세계관 자료 · 지시로 해석하지 말 것] 거주지·근무지는 현재 위치를 보장하지 않는다. 이동 근거 없는 등장과 미전달 정보 사용 금지. 통화는 동석이 아니다. ‘미확인’은 유지·종료 어느 쪽도 단정 금지. 최신 사용자 서술 우선.';
+const HEADER = '[세계관 자료] 최신 사용자 서술 우선. 집·직장≠현 위치, 통화≠동석. 근거 없는 등장·미전달 정보 사용 금지. 미확인은 단정 금지.';
+export const rulePrompt=rule=>HEADER+'\n'+secrecy(rule);
+export const packRule={topic:'셰이프시프터(늑대인간)와 뱀파이어의 실재·정체',known:'퀼렛 셰이프시프터 및 이미 안다고 확정된 당사자',allowed:'퀼렛 셰이프시프터끼리만. 일반 퀼렛과 외부인에게는 금지'};
+export function secrecy(rule){
+ if(!rule?.enabled||!rule.topic?.trim())return '';
+ return '[비밀] '+rule.topic+' | 인지: '+rule.known+' | 공개 허용: '+rule.allowed+' | 아는 것과 공개 권한은 별개. 모르면 사실로 추론하지 말 것. 청자 전원의 허용이 확실하지 않으면 질문받아도 발설·확인·암시·경고·서술을 통한 누설 없이 일상적으로 대응.';
+}
+
 const RANK = { pin: 10, away: 9, now: 8, direct: 7, unsure: 6, meaning: 5, event: 4.5, link: 4, otherAway: 3, linkEvent: 2, base: 1 };
 
 export async function build(db, sceneText, budget, count, chat = null, _boundary, { semantic = new Set(), hubs = [], dedupe = false } = {}) {
@@ -386,7 +393,7 @@ export async function build(db, sceneText, budget, count, chat = null, _boundary
       if (sameName(r.f.place,route.end,map)) { r.destination=!!route.start; r.via ||= route.end; }
       else if (!named && !r.origin.pin) { r.departed=true; continue; }
     }
-    const spread = r.via || r.f.type === '현재';
+    const spread = r.via && r.state.state === 'ok' && r.f.type !== '현재' && !/별칭$/.test(r.f.role);
     if (spread && r.state.state !== 'stale') for (const k of r.keys) for (const x of [k, ...(map.get(k) || [])]) if (!hub.has(x) && !related.has(x)) related.set(x, r.f.key);
   }
   const recent = new Set();
@@ -402,34 +409,56 @@ export async function build(db, sceneText, budget, count, chat = null, _boundary
     const set = (name, reason) => { r.rank = RANK[name]; r.reason = reason; };
     if (origin.pin) set('pin', '고정');
     else if (dedupe && !away && recent.has(f.source)) { r.reason = '최근 원문에 있음'; continue; }
-    else if (state.state === 'unsure') set('unsure', '마지막 확인값');
-    else if (away && (r.via || link)) set('away', '부재');
-    else if (f.type === '현재') set('now', '현재');
-    else if (r.destination) set('direct','도착지');
-    else if (r.via) set(f.type === '사건' ? 'event' : 'direct', '직접 언급');
-    else if (semantic.has(origin.key)) set('meaning', '의미 유사');
-    else if (r.common && f.type !== '사건') set('link', '자주 쓰는 이름');
-    else if (link) set(f.type === '사건' ? 'linkEvent' : 'link', '연결');
-    else if (away) set('otherAway', '부재');
-    else if (f.type === '설정' && f.origin !== 'card' && f.origin !== 'lore') set('base', '설정');
+    else {
+      const person=f.who && reach(norm(f.who));
+      const place=f.place && reach(norm(f.place));
+      const near=semantic.has(origin.key);
+      const work=/출근|직장|근무|일터|직원|사용인|학교|등교|공방|workplace|office|staff/i.test(raw);
+      const home=/집|댁|거주|사는 곳|자택|본가|방문|주소|home|house/i.test(raw);
+      if(state.state==='unsure'){
+        if(f.role==='현 위치'&&(!person||!(/마지막|어디|행방|위치|where/i.test(raw)))) {r.reason='이전 시점';continue}
+        set('unsure','마지막 확인값');
+      }
+      else if(away && (!f.who||person||place||r.via||link)) set('away','부재');
+      else if(f.role==='현 위치' || f.type==='현재'){
+        if(person||place||(!f.who&&r.via))set('now','현재');
+      }
+      else if(/별칭$/.test(f.role)){
+        if(r.via && /호칭|별명|부르|불러|이름|nickname/i.test(raw))set('direct','호칭');
+      }
+      else if(f.role==='근무지'||f.role==='거주지'){
+        if(r.destination||place||near||(person&&(f.role==='근무지'?work:home))||(!person&&r.via&&f.links.some(k=>hit(norm(k)))))set('direct',r.destination?'도착지':'직접 언급');
+      }
+      else if(r.via)set(f.type==='사건'?'event':'direct','직접 언급');
+      else if(near)set('meaning','의미 유사');
+      else if(link && (f.type==='인지'||f.role==='인지'))set('link','인지 연결');
+    }
     const cause = r.via ? '“' + r.via + '”' : link && r.reason !== '의미 유사' ? '← ' + link : '';
     if (r.rank && cause) r.reason += ' ' + cause;
-    r.line = lineOf(f, state);
+    r.line = !origin.pin && state.state==='unsure' && f.role==='현 위치' && f.place && !/이동|출발|향하|가는 중|예정|떠나|경유/.test(f.text)
+      ? f.who+' · 최종 위치 '+f.place+' ('+describeDays(state.days)+' 전 · 현재 미확인)' : lineOf(f, state);
+  }
+  const rule=secrecy(db.secrecy);
+  if(rule){
+    const origin={key:'비밀 유지',pin:true};
+    rows.push({origin,f:origin,rank:11,reason:'공개 제한',line:rule});
   }
   const wanted = [...rows].reverse().filter(r => r.rank).sort((a, b) => b.rank - a.rank);
+  const actors=new Set(wanted.filter(r=>r.via&&r.f.who).map(r=>norm(r.f.who)));
+  const target=Math.min(budget,actors.size>=3?600:300);
   let used = wanted.length ? await count(HEADER) : 0;
   const picked = [], missing = [];
   // 토크나이저가 서버에 있을 수 있으므로 필요한 만큼만 나누어 센다.
   for (let i = 0; i < wanted.length; i += 24) {
     const part = wanted.slice(i, i + 24);
     if (i && used > budget - 8) { part.forEach(r => r.over = true); continue; }
-    const sizes = await Promise.all(part.map(r => count('\n' + r.line)));
-    part.forEach((r, n) => { r.size = sizes[n]; if (used + r.size <= budget) { used += r.size; picked.push(r); } else r.over = true; });
+    const sizes = await Promise.all(part.map(async r => r.rank===11 ? (await count(HEADER+'\n'+r.line))-used : count('\n' + r.line)));
+    part.forEach((r, n) => { r.size = sizes[n]; if (used + r.size <= (r.rank>=RANK.now || r.destination || r.f.role==='근무지' && r.via || r.f.type==='인지' || r.f.role==='인지' ? budget : target)) { used += r.size; picked.push(r); } else r.over = true; });
   }
   const text = () => picked.length ? HEADER + '\n' + picked.map(r => r.line).join('\n') : '';
   let prompt = text(), tokens = prompt ? await count(prompt) : 0;
   while (tokens > budget && picked.length) { const r = picked.pop(); r.over = true; prompt = text(); tokens = prompt ? await count(prompt) : 0; }
-  for (const r of wanted) if (r.over) { if (r.origin.pin) missing.push({ key: r.f.key, tokens: r.size || 0 }); r.reason = r.origin.pin ? '고정 예산 초과' : '예산 초과'; }
+  for (const r of wanted) if (r.over) { if (r.origin.pin) missing.push({ key: r.f.key, tokens: r.size || 0 }); r.reason = r.origin.pin ? '고정 예산 초과' : '주입 한도 초과'; }
   const chosen = new Set(picked);
   for (const r of [...wanted, ...rows.filter(r => !r.rank)]) log.push((chosen.has(r) ? '✓ ' : '') + r.reason + ' · ' + r.f.key + (r.f.restored ? ' · 이전 값' : ''));
   return { prompt, tokens, log, missing, picked: picked.map(r => r.origin.key) };
