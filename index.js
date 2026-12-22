@@ -1,14 +1,14 @@
-import * as sheet from './sheet.js?v=071';
-import * as charm from './charm.js?v=071';
-import * as jev from './jev.js?v=071';
-import * as core from './core.js?v=071';
-import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=071';
-import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=071';
+import * as sheet from './sheet.js?v=072';
+import * as charm from './charm.js?v=072';
+import * as jev from './jev.js?v=072';
+import * as core from './core.js?v=072';
+import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=072';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=072';
 
 const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
 const ctx = () => SillyTavern.getContext(), c = ctx();
 const DEFAULTS = {
-  auto: false, skip: true, hide: false, step: 20, keep: 20, keepTokens: 0, budget: 800, reply: 3000, profile: '', reference: false,
+  auto: false, deleteWithSource:true, skip: true, hide: false, step: 20, keep: 20, keepTokens: 0, budget: 800, reply: 3000, profile: '', reference: false,
   dedupe: true, embed: false, embedMin: 0.35, judge: false, judgeProfile: '', judgeMode:'profile', jevThreshold:0.85, regen: false,
 };
 const opts = c.extensionSettings.asIs ??= {};
@@ -217,6 +217,7 @@ async function persist(x) {
 }
 async function save(next, touch) {
   const x = ctx(), key = id(), meta = x.chatMetadata, prior = meta.asIs, chat = x.chat;
+  rememberChat();
   const before = touch ? chat.map(m => [m, m.is_system, m.extra?.asIsHidden, m.extra?.asIsKeep]) : [];
   const toggled = [];
   writing = true;
@@ -807,7 +808,7 @@ const views = {
     pick(elm(panel,'section'), '수집용 연결 프로필', 'profile', profiles);
     elm(panel, 'small', '선택한 모델에 수집할 원문과 관련 기억을 보냅니다.');
 
-    rows([['auto', '자동 수집'], ['skip', '시간 스킵이 보이면 바로 수집'], ['step', '한 번에 수집할 메시지', 1, 100], ['reply', '수집 응답 한도 토큰', 500, 16000], ['reference', '수집할 때 캐릭터 설명·페르소나 함께 전송']]);
+    rows([['deleteWithSource','원본 메시지 삭제 시 수집 기억도 삭제'],['auto', '자동 수집'], ['skip', '시간 스킵이 보이면 바로 수집'], ['step', '한 번에 수집할 메시지', 1, 100], ['reply', '수집 응답 한도 토큰', 500, 16000], ['reference', '수집할 때 캐릭터 설명·페르소나 함께 전송']]);
     card('기억 주입');
     rows([['budget', '주입 상한 토큰', 100, 8000], ['dedupe', '최근 메시지 3개에 있는 내용은 중복 주입하지 않기'], ['embed', '임베딩으로 표현이 다른 기억 찾기'], ['embedMin', '임베딩 유사도 기준', 0.05, 0.95, 0.05]]);
     let src = ''; try { src = embedSource(ctx()).source; } catch (e) { src = e.message; }
@@ -832,17 +833,61 @@ dlg.onclose = () => { migration?.close(); picker?.close(); if (tab === '편집')
 
 const ev = c.eventTypes, on = (name, fn) => { if (name) c.eventSource.on(name, fn); };
 on(ev.CHAT_CHANGED, () => {
+  rememberChat(true);
   clearTimeout(timer); stop(); dlg.close(); records = []; checks = []; retried = ''; query = ''; last = null; status = ''; notice = ''; shown = 60;
   put('as_is', ''); put('as_is_fix', '');
   refresh(); if (id()) { inject()?.catch(error); index(); }
 });
 on(ev.GENERATION_AFTER_COMMANDS, (type, _o, dry) => prepare(type, !!dry));
-on(ev.MESSAGE_SENT, () => prepare('sent'));
+on(ev.MESSAGE_SENT, () => {rememberChat();return prepare('sent')});
 on(ev.CHAT_COMPLETION_PROMPT_READY, d => {patchSheet(d);trace(Array.isArray(d?.chat) && flatten(d.chat), d?.dryRun)});
 on(ev.GENERATE_AFTER_COMBINE_PROMPTS, d => {patchSheet(d);trace(typeof d?.prompt === 'string' && d.prompt, d?.dryRun)});
-for (const name of [ev.MESSAGE_EDITED, ev.MESSAGE_DELETED, ev.MESSAGE_SWIPED]) on(name, () => { if (!ctx().isGenerating?.()) { refresh(); inject()?.catch(error); } });
+let snapshot;
+function rememberChat(reset=false){
+  const x=ctx(), key=id();
+  if(!key){snapshot=null;return}
+  const same=!reset && snapshot?.key===key && snapshot.meta===x.chatMetadata;
+  if(same && x.chat.length<snapshot.rows.length)return;
+  const rows=x.chat.map((m,i)=>{
+    const proof=stamp(m), old=same && snapshot.rows[i];
+    if(old && old.proof===proof)return old;
+    return {proof,history:new Set([...(old?.history||[]),proof])};
+  });
+  snapshot={key,meta:x.chatMetadata,rows};
+}
+async function deleted(){
+  const x=ctx(), key=id(), before=snapshot;
+  rememberChat(true);
+  if(!key || !x.chatMetadata.asIs)return;
+  const gone=new Set();
+  if(before?.key===key && before.meta===x.chatMetadata && before.rows.length>x.chat.length){
+    const live=new Set(x.chat.map(stamp));
+    const missing=before.rows.filter(r=>!live.has(r.proof));
+    // 삭제와 편집이 함께 일어나 대상을 구분할 수 없으면 기록을 남긴다.
+    if(missing.length===before.rows.length-x.chat.length)
+      for(const r of missing)for(const k of r.history)gone.add(k);
+    const saved=new Map(before.rows.map(r=>[r.proof,r.history]));
+    for(const r of snapshot.rows)r.history=saved.get(r.proof)||r.history;
+  }
+  stop();
+  put('as_is','');put('as_is_fix','');last=null;records=[];checks=[];
+  const enabled=opts.deleteWithSource;
+  while(writing)await new Promise(done=>setTimeout(done,30));
+  if(key!==id()||x.chatMetadata!==ctx().chatMetadata)return;
+  try{
+    const prior=db(), next=core.afterDeletion(prior,x.chat,gone,enabled);
+    if(JSON.stringify(next)!==JSON.stringify(prior))await save(next);
+    else {refresh();await inject()}
+  }catch(e){error(e);await inject()?.catch(error)}
+}
+on(ev.MESSAGE_DELETED,deleted);
+for(const name of [ev.MESSAGE_EDITED,ev.MESSAGE_SWIPED])on(name,()=>{
+  rememberChat();
+  if(!ctx().isGenerating?.()){refresh();inject()?.catch(error)}
+});
 on(ev.GENERATION_STOPPED, () => put('as_is_fix', ''));
 on(ev.MESSAGE_RECEIVED, (_i, type) => {
+  rememberChat();
   put('as_is_fix', '');
   clearTimeout(timer);
   const key = id(), real = !['first_message', 'impersonate', 'quiet', 'extension', 'command'].includes(type);
@@ -856,6 +901,7 @@ on(ev.MESSAGE_RECEIVED, (_i, type) => {
     if (jumped || wait.length >= opts.step) collect(jumped ? recent : wait.slice(0, opts.step), true).catch(error);
   }, 1300);
 });
+rememberChat(true);
 refresh(); if (id()) { inject()?.catch(error); index(); }
 
 

@@ -1,4 +1,4 @@
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=071';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=072';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];
@@ -55,6 +55,36 @@ export function reindex(db, chat) {
     db[name] = next;
   }
   return db;
+}
+
+// 삭제 직전 목록에서 실제로 사라진 원문만 제거한다. 수정·스와이프·Hide는 삭제가 아니다.
+export function afterDeletion(state, chat, removed, enabled=true) {
+  const live=new Set(chat.map(stamp));
+  const gone=new Set([...removed].filter(k=>!live.has(k)));
+  const next=structuredClone(state);
+  function clean(d){
+    reindex(d,chat);
+    if(enabled){
+      const lost=f=>f.proof && gone.has(f.proof);
+      const keep=[];
+      for(const f of d.facts){
+        if(f.prev)f.prev=f.prev.filter(p=>!lost(p));
+        if(!lost(f)){keep.push(f);continue}
+        const prior=f.prev?.find(p=>!invalid(p,chat));
+        if(!prior)continue;
+        const rest=f.prev.filter(p=>p!==prior);
+        const restored={...f,...prior,prev:rest};
+        for(const k of ['proof','source','at','atProof','due','origin'])if(prior[k]==null)delete restored[k];
+        keep.push(restored);
+      }
+      d.facts=keep;
+      for(const key of gone)if(d.skips)delete d.skips[key];
+    }
+    refreshStale(d,chat);
+  }
+  clean(next);
+  if(next.undo?.prev)clean(next.undo.prev);
+  return next;
 }
 
 /** 현재 근거가 사라졌으면(스와이프·삭제) 근거가 남아 있는 이전 값으로 되돌려 읽는다. */
@@ -152,14 +182,14 @@ function clean(f) {
   if (Number.isFinite(f.due) && f.due >= 0) entry.due = f.due;
   return entry;
 }
-const version = f => ({ text: f.text, type: f.type, place: f.place, links: f.links, source: f.source, proof: f.proof, at: f.at, atProof: f.atProof, due: f.due, origin: f.origin });
+const version = f => ({ who:f.who, role:f.role, text: f.text, type: f.type, place: f.place, links: f.links, source: f.source, proof: f.proof, at: f.at, atProof: f.atProof, due: f.due, origin: f.origin });
 function write(db, old, entry) {
   if (!old) { db.facts.push(entry); return; }
   const keep = { key: old.key };
   if (!entry.who && entry.role === '기타') for (const k of ['who', 'role', 'place']) if (old[k]) keep[k] = old[k];
   // 같은 장소에 대한 갱신이면 사용자가 모아 둔 별칭을 잃지 않는다.
   if (norm(old.place) === norm(entry.place)) keep.links = uniq([...entry.links, ...old.links]).slice(0, 16);
-  if (old.source !== entry.source && old.text !== entry.text) keep.prev = [version(old), ...(old.prev || [])].slice(0, 4);
+  if (old.proof !== entry.proof && (old.text !== entry.text || old.source !== entry.source)) keep.prev = [version(old), ...(old.prev || [])].slice(0, 4);
   for (const k of ['due', 'origin', 'at', 'atProof']) delete old[k];
   Object.assign(old, entry, keep);
 }
@@ -549,6 +579,7 @@ export function duplicates(db) {
 export function combine(db, a, b) {
   const keep = db.facts.find(f => f.key === a), gone = db.facts.find(f => f.key === b);
   keep.links = uniq([...keep.links, ...gone.links]);
+  delete keep.proof; delete keep.source; delete keep.prev;
   keep.pin ||= gone.pin; keep.lock ||= gone.lock;
   db.facts = db.facts.filter(f => f !== gone);
 }

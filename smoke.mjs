@@ -21,7 +21,7 @@ const changes = (list, extra = {}) => ({ content: JSON.stringify({ complete: tru
 const ctx = {
   name1: '나', chatMetadata: {}, chat: [{ mes: '본가', name: '나', is_user: true }, { mes: '도착' }], getCurrentChatId: () => chatId, saveSettingsDebounced() {}, getRequestHeaders: () => ({}),
   extensionSettings: { asIs: { step: 20, keep: 1, budget: 500, profile: 'test', hide: true, dedupe: false } }, prompts: {}, setExtensionPrompt(k, p) { this.prompts[k] = p; }, getTokenCountAsync: async s => s.length,
-  eventTypes: Object.fromEntries(['CHAT_CHANGED', 'GENERATION_AFTER_COMMANDS', 'MESSAGE_RECEIVED', 'MESSAGE_SENT', 'CHAT_COMPLETION_PROMPT_READY', 'GENERATION_STOPPED'].map(k => [k, k])),
+  eventTypes: Object.fromEntries(['CHAT_CHANGED','MESSAGE_DELETED','MESSAGE_EDITED','MESSAGE_SWIPED', 'GENERATION_AFTER_COMMANDS', 'MESSAGE_RECEIVED', 'MESSAGE_SENT', 'CHAT_COMPLETION_PROMPT_READY', 'GENERATION_STOPPED'].map(k => [k, k])),
   eventSource: { on: (k, f) => { handlers[k] = f; } },
   // 실제 SillyTavern처럼 저장 실패를 삼킨다.
   saveChat: async () => { try { const r = await fetch('/api/chats/save', {}); if (!r.ok) throw 0; } catch { /* 무시 */ } },
@@ -144,5 +144,36 @@ assert.equal(JSON.stringify(ctx.chat),old);
 await click('가져오기 취소');assert.equal(ctx.chatMetadata.asIs.facts.length,size);
 assert.equal(JSON.stringify(ctx.chat),old);
 console.log('참결 미리보기 · 저장 · 취소 OK');
-process.exit(0);
 
+const mem=await import('./core.js');
+ctx.chat=['일본 출국','잡담','귀국','기타'].map(mes=>({mes}));
+const sourced=(source,text)=>({key:'위치',type:'인물',who:'잭슨',role:'현 위치',text,links:[],source,proof:mem.stamp(ctx.chat[source])});
+const base={...mem.fresh(),facts:[{...sourced(2,'한국'),prev:[sourced(0,'일본')]},{key:'수정',text:'보호',type:'설정',at:2,lock:true,links:[]}]};
+ctx.chatMetadata={asIs:{...base,undo:{prev:structuredClone(base)}}};
+handlers.CHAT_CHANGED();
+ctx.chat.splice(1,1);await handlers.MESSAGE_DELETED();
+assert.equal(ctx.chatMetadata.asIs.facts[0].source,1);
+ctx.chat.splice(1);await handlers.MESSAGE_DELETED();
+assert.equal(ctx.chatMetadata.asIs.facts[0].text,'일본');
+assert.equal(ctx.chatMetadata.asIs.undo.prev.facts[0].text,'일본');
+ctx.chat[0].is_system=true;handlers.MESSAGE_EDITED();
+assert.equal(ctx.chatMetadata.asIs.facts.length,2);
+ctx.chat.pop();await handlers.MESSAGE_DELETED();
+assert.deepEqual(ctx.chatMetadata.asIs.facts.map(f=>f.key),['수정']);
+ctx.chat=[{mes:'원문'}];ctx.chatMetadata={asIs:{...mem.fresh(),facts:[sourced(0,'보존')]}};
+handlers.CHAT_CHANGED();ctx.extensionSettings.asIs.deleteWithSource=false;
+ctx.chat.pop();await handlers.MESSAGE_DELETED();
+assert.equal(ctx.chatMetadata.asIs.facts.length,1);
+console.log('중간·일괄 삭제, 이전 값 복구, 수동 기억, 자동 삭제 끄기 OK');
+ctx.extensionSettings.asIs.deleteWithSource=true;
+ctx.chat=[{mes:'원문'},{mes:'잡담'}];handlers.CHAT_CHANGED();
+ctx.chat[0].mes='수정본';handlers.MESSAGE_EDITED();
+assert.ok(mem.pending(ctx.chatMetadata.asIs,ctx.chat).includes(0));
+ctx.chat.pop();await handlers.MESSAGE_DELETED();
+assert.equal(ctx.chatMetadata.asIs.facts.length,1);
+ctx.chat[0].mes='원문';handlers.MESSAGE_SWIPED();
+assert.equal(mem.resolve(ctx.chatMetadata.asIs.facts[0],ctx.chat).text,'보존');
+ctx.chat[0].mes='다른 답변';handlers.MESSAGE_SWIPED();
+ctx.chat.pop();await handlers.MESSAGE_DELETED();
+assert.equal(ctx.chatMetadata.asIs.facts.length,0);
+process.exit(0);
