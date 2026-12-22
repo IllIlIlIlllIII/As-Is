@@ -116,3 +116,21 @@
 :is(#asis,#asis-choices,#asis-transfer,#asis-menu,#asis-open,#asis-badge) :where(button,input,textarea,select,option,label,summary,small,span,div,article,section,header,footer,b,strong,p,pre,code,a):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([class*="material-"]):not([class*="icon-"]) {
     font-family:var(--asis-kwc-family,var(--mainFontFamily,inherit)) !important;
 }
+
+#send_form #asis-badge,button#asis-badge{
+ position:relative!important;display:inline-grid!important;place-items:center;
+ flex:0 0 30px!important;width:30px!important;min-width:30px!important;max-width:30px!important;
+ height:29px!important;padding:0!important;margin:0!important;background:none!important;border:0!important;
+ color:var(--SmartThemeBodyColor,inherit)!important;box-shadow:none!important;overflow:hidden!important;
+}
+#asis-badge svg{display:block!important;width:24px!important;height:24px!important;margin:3px 4px 0 0!important;pointer-events:none}
+#asis-badge .asis-count:not([hidden]){
+ position:absolute!important;top:0!important;right:0!important;display:grid!important;place-items:center;
+ min-width:12px;max-width:21px;height:12px;padding:0 2px;box-sizing:border-box;
+ border-radius:10px;background:#78554a!important;color:white!important;
+ font:700 9px/1 Arial,sans-serif!important;letter-spacing:0!important;text-shadow:none!important;pointer-events:none
+}
+#asis-badge .asis-count[hidden]{display:none!important}
+#asis-badge[data-warn=true] .asis-count:not([hidden]){background:#b44638!important}
+@keyframes asis-orbit{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:no-preference){#asis-badge[aria-busy=true] svg{animation:asis-orbit 2s linear infinite}}

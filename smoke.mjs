@@ -30,6 +30,8 @@ const ctx = {
 globalThis.SillyTavern = { getContext: () => ctx };
 const nativeFetch = globalThis.fetch;
 await import('./index.js');
+assert.match(badge.innerHTML,/svg/);
+assert.equal(badge.children.at(-1).textContent,'2');
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 // 수집 도중 다른 채팅 열기

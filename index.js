@@ -151,6 +151,12 @@ async function importCharm(files=null){
 }
 
 const badge = btn($('#send_but')?.parentElement || $('#send_form') || document.body, 'As Is', () => busy ? open('수집') : collect()); badge.id = 'asis-badge';
+badge.innerHTML = `<svg aria-hidden="true" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
+<path d="M5 1.8Q5.5 4.7 8.3 5.1Q5.5 5.6 5 8.5Q4.6 5.6 1.7 5.1Q4.6 4.7 5 1.8" fill="currentColor" stroke="none"/>
+<circle cx="14" cy="15" r="8.7" fill="#ffe4a2"/>
+<path d="M5.4 15.8C-9 26.5 16 20 24.4 12.8Q29.2 8.4 21.1 9.9"/>
+</svg>`;
+const counter = elm(badge,'span','',{className:'asis-count'});
 $('#send_but')?.before(badge);
 badge.oncontextmenu = e => { e.preventDefault(); open(); };
 function open(to) { if (to) tab = to; if (tab === '편집') tab = '기억'; render(); if (!dlg.open) dlg.showModal(); }
@@ -161,8 +167,12 @@ if ($('#extensionsMenu')) {
 }
 function refresh() {
   const n = pending().length, warn = checks.some(k => k.conflicts?.length && !k.closed) || db().held?.length;
-  badge.textContent = busy ? '⟳' : 'As ' + n + (opts.auto ? '/' + opts.step : '') + (warn ? ' !' : '');
-  badge.title = busy || '클릭 수집 · 길게 누르거나 우클릭 관리';
+  counter.hidden = !warn && !n;
+  counter.textContent = warn ? '!' : n > 99 ? '99+' : n ? String(n) : '';
+  badge.dataset.warn = String(!!warn);
+  badge.setAttribute('aria-busy', String(!!busy));
+  badge.title = 'As Is · 미수집 ' + n + '개' + (opts.auto ? ' / 기준 ' + opts.step + '개' : '') + (warn ? ' · 확인 필요' : '') + ' · ' + (busy || '클릭 수집 · 길게 누르거나 우클릭 관리');
+  badge.setAttribute('aria-label',badge.title);
   if (dlg.open && !['편집', '설정'].includes(tab) && !(dlg.contains?.(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName))) render();
 }
 
