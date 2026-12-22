@@ -145,3 +145,4 @@ await click('가져오기 취소');assert.equal(ctx.chatMetadata.asIs.facts.leng
 assert.equal(JSON.stringify(ctx.chat),old);
 console.log('참결 미리보기 · 저장 · 취소 OK');
 process.exit(0);
+

@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {ages,swap,lore} from './sheet.js';
+import {plan} from './charm.js';
+const s={description:'나이: 23세\n생년월일: 2000-07-15',persona:'Age: 32'};
+const a=ages(s,[{mes:'Date: 2026-07-14'}],365);
+assert.equal(swap(s.description,s,a),'나이: 25세\n생년월일: 2000-07-15');
+assert.equal(ages(s,[{mes:'2026-07-15'}],0)[0].revised,'나이: 26');
+assert.equal(swap(s.persona,s,a),'Age: 33');
+assert.equal(swap('23세',s,a),'23세');
+assert.deepEqual(ages({description:'17세 때 이사',persona:'A 21세 B 23세'},[],365),[]);
+const rows=lore('본가',{entries:[{key:['부산'],content:'부모님 댁은 부산'},{disable:true,content:'숨김'}]});
+const old={facts:[],blocked:[]};
+const {next,added}=plan(old,rows);
+assert.equal(old.facts.length,0);
+assert.equal(added.length,1);
+assert.equal(added[0].origin,'lore');
+assert.equal(plan(next,rows).added.length,0);

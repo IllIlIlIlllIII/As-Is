@@ -1,4 +1,4 @@
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=064';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=070';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];
@@ -411,7 +411,7 @@ export async function build(db, sceneText, budget, count, chat = null, _boundary
     else if (r.common && f.type !== '사건') set('link', '자주 쓰는 이름');
     else if (link) set(f.type === '사건' ? 'linkEvent' : 'link', '연결');
     else if (away) set('otherAway', '부재');
-    else if (f.type === '설정' && f.origin !== 'card') set('base', '설정');
+    else if (f.type === '설정' && f.origin !== 'card' && f.origin !== 'lore') set('base', '설정');
     const cause = r.via ? '“' + r.via + '”' : link && r.reason !== '의미 유사' ? '← ' + link : '';
     if (r.rank && cause) r.reason += ' ' + cause;
     r.line = lineOf(f, state);
@@ -534,7 +534,7 @@ export function importData(db, data, chat) {
   for (const f of data.facts) {
     const entry = clean(f);
     if (!entry || locate(next, entry)) { skipped++; continue; }
-    if (f.origin === 'card') entry.origin = 'card';
+    if (['card','lore'].includes(f.origin)) entry.origin = f.origin;
     else if (last >= 0) Object.assign(entry, { at: last, atProof: stamp(chat[last]) });
     next.facts.push({ ...entry, pin: !!f.pin, lock: !!f.lock }); added++;
   }

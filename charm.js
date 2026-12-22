@@ -1,5 +1,5 @@
 // Read-only CHARM migration. No imports from the other extension.
-import {slot,hashText} from './core.js?v=064';
+import {slot,hashText} from './core.js?v=070';
 const list=x=>Array.isArray(x)?x:[];
 const str=x=>typeof x==='string'?x.trim():'';
 const norm=x=>str(x).toLowerCase().replace(/\s+/g,'');
@@ -96,7 +96,7 @@ export function plan(db,rows){
   const sk=slot(f), sig=signature(f);
   const key=keys.has(f.key)?f.key+' · '+hashText(sig).toString(36):f.key;
   if(!str(f.text)||texts.has(sig)||keys.has(key)||blocks.has(key)||blocks.has(f.key)||sk&&(slots.has(sk)||blocks.has(sk))){skipped++;continue}
-  const entry={...f,key,origin:'charm',links:unique(f.links)};
+  const entry={...f,key,origin:f.origin==='lore'?'lore':'charm',links:unique(f.links)};
   next.facts.push(entry);added.push(entry);keys.add(key);texts.add(sig);if(sk)slots.add(sk);
  }
  return {next,added,skipped};
