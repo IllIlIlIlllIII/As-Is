@@ -176,4 +176,14 @@ assert.equal(mem.resolve(ctx.chatMetadata.asIs.facts[0],ctx.chat).text,'보존')
 ctx.chat[0].mes='다른 답변';handlers.MESSAGE_SWIPED();
 ctx.chat.pop();await handlers.MESSAGE_DELETED();
 assert.equal(ctx.chatMetadata.asIs.facts.length,0);
+ctx.chat=[{mes:'자동',is_system:true,extra:{asIsHidden:'a'}},{mes:'직접',is_system:true}];
+ctx.chatMetadata={asIs:{...mem.fresh(),worldName:'A',done:{0:mem.stamp(ctx.chat[0])},undo:{prev:mem.fresh()},facts:[sourced(0,'자동'),{key:'작성',type:'설정',text:'수동',links:[]},{key:'자료',type:'설정',text:'자료',origin:'lore',links:[]}]}};
+handlers.CHAT_CHANGED();await click('As Is · 기억 관리');await click('수집');
+globalThis.confirm=()=>false;await click('삭제 범위 확인');assert.equal(ctx.chatMetadata.asIs.facts.length,3);
+globalThis.confirm=()=>true;await click('삭제 범위 확인');
+const cleared=ctx.chatMetadata.asIs;
+assert.equal(cleared.facts.length,2);assert.equal(cleared.worldName,'A');assert.equal(cleared.undo,undefined);
+assert.deepEqual(cleared.done,{});assert.equal(cleared.collectionPaused,true);assert.deepEqual(ctx.chat.map(m=>m.is_system),[false,true]);
+assert.equal(mem.clearCollection(cleared,true).facts.length,0);
+console.log('수집 전체 삭제·확인 취소·원문 복원 OK');
 process.exit(0);

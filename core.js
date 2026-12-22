@@ -1,4 +1,4 @@
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=072';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=073';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];
@@ -601,5 +601,22 @@ export function importData(db, data, chat) {
   for (const id of Array.isArray(data.blocked) ? data.blocked : []) if (typeof id === 'string' && !next.blocked.includes(id)) next.blocked.push(id);
   for (const t of Array.isArray(data.tombs) ? data.tombs : []) if (field(t?.id) && field(t?.text)) (next.tombs ??= []).push({ id: t.id, who: field(t.who), text: t.text });
   Object.defineProperty(next, 'report', { value: { added, skipped }, enumerable: false });
+  return next;
+}
+
+// 직접 편집한 항목에는 원문 증명이 없다. 가져온 자료와 수동 설정도 기본 보존한다.
+export function clearCollection(state, all=false){
+  const next=structuredClone(state);
+  const collected=f=>f.proof || f.origin==='card' || (f.source!=null&&!f.origin);
+  next.facts=all?[]:next.facts.flatMap(f=>{
+    const prior=f.prev?.find(p=>!collected(p));
+    if(!collected(f)){delete f.prev;return [f]}
+    if(!prior)return [];
+    return [{key:f.key,who:f.who,role:f.role,pin:f.pin,lock:f.lock,...prior}];
+  });
+  for(const k of ['undo','held','eligible','card','proposals'])delete next[k];
+  if(all){next.blocked=[];delete next.tombs}
+  next.done={};
+  next.collectionPaused=true;
   return next;
 }

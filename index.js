@@ -1,9 +1,9 @@
-import * as sheet from './sheet.js?v=072';
-import * as charm from './charm.js?v=072';
-import * as jev from './jev.js?v=072';
-import * as core from './core.js?v=072';
-import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=072';
-import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=072';
+import * as sheet from './sheet.js?v=073';
+import * as charm from './charm.js?v=073';
+import * as jev from './jev.js?v=073';
+import * as core from './core.js?v=073';
+import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=073';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=073';
 
 const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
 const ctx = () => SillyTavern.getContext(), c = ctx();
@@ -322,6 +322,7 @@ async function collect(range, quiet = false) {
     if (stopper.signal.aborted) throw Error('수집을 멈췄어요');
     if (!same()) throw Error('채팅 변경으로 수집 취소 · 다시 시도하세요');
     const next = core.merge(prev, x.chat, ids, raw, manual, log().flags), batch = String(Date.now()), r = next.report;
+    delete next.collectionPaused;
     next.undo = { prev, batch };
     if (!await save(next)) return false;
     if (opts.hide && !manual && ids.some(i => next.eligible[i])) {
@@ -655,6 +656,30 @@ const views = {
       if (wait.length > opts.step) btn(p, '남은 구간 모두', collectAll);
       btn(p, '캐릭터·페르소나 분석', analyzeCard);
       if (db().undo) btn(p, db().undo.migration?'가져오기 취소':'직전 수집 취소', async () => { check(); const u = db().undo; await save(core.reindex(structuredClone(u.prev), x.chat), chat => core.restore(chat, u.batch)); status = '수집 취소됨'; refresh(); });
+      if(db().collectionPaused){
+        elm(dlg,'small','이 채팅의 자동 수집은 잠시 멈췄어요. 직접 수집에 성공하면 기존 설정으로 돌아갑니다.');
+        btn(p,'수집 일시정지 해제',()=>edit(d=>{delete d.collectionPaused}));
+      }
+      const reset=elm(dlg,'details');
+      elm(reset,'summary','수집 기억 전체 삭제');
+      elm(reset,'small','이 채팅에서 수집한 기억과 카드 분석 결과를 지웁니다. 직접 작성·수정한 기억과 가져온 자료는 기본으로 남깁니다.');
+      const all=elm(elm(reset,'label','직접 작성·수정한 기억, 가져온 자료, 재수집 차단도 삭제'),'input','',{type:'checkbox',checked:false});
+      const meta=x.chatMetadata,key=id();
+      btn(reset,'삭제 범위 확인',async()=>{
+        check();
+        if(!key||key!==id()||meta!==ctx().chatMetadata||judging||preparing)throw Error('현재 채팅과 진행 중인 작업을 확인하세요.');
+        const prior=db(),next=core.clearCollection(prior,all.checked);
+        const hidden=x.chat.filter(m=>m.extra?.asIsHidden).length;
+        const label=all.checked?'직접 작성·수정한 기억과 가져온 자료까지 모두 삭제합니다.':'직접 작성·수정한 기억과 가져온 자료는 남깁니다.';
+        if(!confirm('현재 채팅 ['+key+'] 기억 '+prior.facts.length+'개 → '+next.facts.length+'개\n'+label+'\n보류 항목, 미승인 시트 제안과 직전 취소 기록을 지웁니다. As Is가 숨긴 원문 '+hidden+'개를 복원하고 자동 수집을 일시정지합니다.\n세계선 이름, 비밀 규칙, 승인한 시트 변경과 채팅 원문은 유지됩니다. 되돌릴 수 없습니다. 계속할까요?'))return;
+        clearTimeout(timer);
+        core.refreshStale(next,x.chat);
+        if(!await save(next,chat=>core.restore(chat,null)))return;
+        if(id()!==key||ctx().chatMetadata!==meta)return;
+        records=[];checks=[];retried='';put('as_is_fix','');
+        status='수집 기록 초기화 완료 · 남은 기억 '+next.facts.length+'개';
+        refresh();toastr.success(status);
+      });
       btn(p, 'As Is 숨김 전체 복원', async () => { check(); await save({ ...db(), eligible: {} }, chat => core.restore(chat, null)); toastr.info('숨긴 원문을 모두 복원했어요'); });
     }
     const info = elm(dlg, 'small', '미수집 ' + wait.length + '개 · 보낼 모델: ' + (profile?.name || '선택 안 함'));
@@ -894,7 +919,7 @@ on(ev.MESSAGE_RECEIVED, (_i, type) => {
   timer = setTimeout(async () => {
     refresh(); if (!await idle(120000) || id() !== key) return;
     if (real && opts.judge) await judge().catch(error);
-    if (!opts.auto || !opts.profile || busy || writing || id() !== key) return;
+    if (db().collectionPaused || !opts.auto || !opts.profile || busy || writing || id() !== key) return;
     // 마지막 답변은 스와이프로 버려질 수 있으므로 다음 차례에 수집한다.
     const x = ctx(), wait = pending().filter(i => i < x.chat.length - 1 || x.chat[i].is_user), recent = wait.slice(-opts.step);
     const jumped = opts.skip && recent.some(i => core.isJump(x.chat[i]));

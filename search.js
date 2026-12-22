@@ -1,5 +1,5 @@
 // 임베딩 검색. SillyTavern 서버의 벡터 저장소를 쓰므로 API 키는 이 확장을 거치지 않는다.
-import { hashText, lineOf } from './core.js?v=072';
+import { hashText, lineOf } from './core.js?v=073';
 
 const synced = new Map(), found = new Map();
 const LOCAL_ONLY = ['webllm', 'koboldcpp'];
