@@ -1,7 +1,8 @@
-import * as jev from './jev.js?v=062';
-import * as core from './core.js?v=062';
-import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=062';
-import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=062';
+import * as charm from './charm.js?v=063';
+import * as jev from './jev.js?v=063';
+import * as core from './core.js?v=063';
+import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=063';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=063';
 
 const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
 const ctx = () => SillyTavern.getContext(), c = ctx();
@@ -62,6 +63,87 @@ function select(p, values, value) {
   trigger.textContent=values.find(([k])=>k===value)?.[1]||'선택하세요';
   return trigger;
 }
+let migration;
+async function importCharm(files=null){
+ check();
+ const x=ctx(),key=id(),meta=x.chatMetadata;
+ const here=()=>key===id()&&ctx().chatMetadata===meta;
+ const info=files?{files,notes:[]}:await charm.readFiles(x);
+ if(!here())throw Error('채팅이 바뀌어 가져오기를 취소했어요.');
+ const {rows,branches,errors}=charm.convert(info.files);
+ if(!rows.length)throw Error([...info.notes,...errors,'이동할 기억이 없어요. 원본 캐릭터와 JSON을 확인하세요.'].join(' · '));
+ migration?.close();
+ const box=migration=elm(document.body,'dialog','',{id:'asis-transfer'});
+ box.onclose=()=>{box.remove();if(migration===box)migration=null};
+ const head=elm(box,'header');
+ elm(head,'strong','참메모리 가져오기');
+ btn(head,'닫기',()=>box.close());
+ elm(box,'small','대상 · '+(x.name2||key)+' / '+key+' · '+[...info.notes,...errors].join(' · '));
+ elm(box,'small','한글 파일명은 다른 캐릭터와 겹칠 수 있어요. 인물과 분기를 확인하세요. 원문과 Hide 상태는 그대로 유지됩니다.'+(opts.embed?' 저장 후 선택한 기억을 임베딩 서비스에 보냅니다.':''));
+ let branch=branches.has('main')?'main':branches.keys().next().value,group='',page=0;
+ const chosen=new Set(rows.filter(r=>!r.optional));
+ const control=elm(box,'section');
+ const choose=select(control,[...branches].map(([k,n])=>[k,'분기 · '+n]),branch);
+ const groups=elm(control,'span');
+ const search=elm(box,'input','',{type:'search',value:'',placeholder:'기억 · 이름 · 장소 검색'});
+ const bar=elm(box,'section'),list=elm(box,'div'),foot=elm(box,'footer');
+ const count=elm(foot,'strong');
+ const selected=()=>rows.filter(r=>r.branch===branch&&chosen.has(r));
+ const filtered=()=>rows.filter(r=>r.branch===branch&&(!group||r.group===group)&&[r.f.key,r.f.text,...r.f.links].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
+ const update=()=>{count.textContent=selected().length+'건 선택 · '+filtered().length+'건 표시 대상'};
+ function regroup(){
+  groups.replaceChildren();group='';
+  const labels=[...new Set(rows.filter(r=>r.branch===branch).map(r=>r.group))];
+  select(groups,[['','모든 분류'],...labels.map(t=>[t,t])],'').onchange=e=>{group=e.target.value;page=0;draw()};
+ }
+ function draw(){
+  list.replaceChildren();bar.replaceChildren();
+  const visible=filtered();page=Math.min(page,Math.max(0,Math.ceil(visible.length/40)-1));
+  for(const [label,on] of [['검색 결과 선택',true],['선택 해제',false]])btn(bar,label,()=>{for(const r of visible)on?chosen.add(r):chosen.delete(r);draw()});
+  if(page)btn(bar,'이전',()=>{page--;draw()});
+  if(visible.length>40)elm(bar,'small',(page+1)+' / '+Math.ceil(visible.length/40));
+  if(visible.length>(page+1)*40)btn(bar,'다음',()=>{page++;draw()});
+  for(const r of visible.slice(page*40,page*40+40)){
+   const label=elm(list,'label'),cb=elm(label,'input','',{type:'checkbox',checked:chosen.has(r)});
+   cb.onchange=()=>{cb.checked?chosen.add(r):chosen.delete(r);update()};
+   const col=elm(label,'span');
+   elm(col,'small',r.group+' · '+r.f.key+(r.f.pin?' · 고정':''));
+   elm(col,'div',r.f.text);if(r.evidence)elm(col,'small','근거 · '+r.evidence);
+  }
+  list.scrollTop=0;update();
+ }
+ choose.onchange=e=>{branch=e.target.value;page=0;regroup();draw()};
+ search.oninput=()=>{page=0;draw()};
+ let processing=false;
+ btn(foot,'AI 분류 제안',async()=>{
+  if(processing)return;
+  check();if(!here()||!box.open||!opts.profile)throw Error('현재 채팅과 수집용 연결 프로필을 확인하세요');
+  const items=selected().filter(r=>!r.evidence);
+  if(!items.length||items.length>40)throw Error('이번 분기에서 1~40건만 선택하세요. 모든 분류에서 선택 해제 후 골라주세요.');
+  if(!confirm(items.length+'건의 항목명과 본문을 수집용 프로필에 보냅니다. 비용이 발생할 수 있습니다. 제안은 검토 후 직접 선택하세요.'))return;
+  const target=branch;processing=true;
+  try{
+   const raw=await ask('수집',opts.profile,charm.classifyPrompt,items.map(({f},i)=>({id:i,key:f.key,text:f.text})),2500);
+   if(!here()||!box.open||target!==branch)return;
+   const extra=charm.suggestions(core.parseReply(raw),items,target);
+   if(!extra.length)return toastr.info('확정 가능한 설정이 없어요.');
+   rows.unshift(...extra);search.value='';page=0;regroup();draw();
+   toastr.success('상단 AI 제안을 확인하고 골라주세요. 원래 선택도 유지됩니다.');
+  }finally{processing=false}
+ });
+ btn(foot,'선택한 기억 가져오기',async()=>{
+  if(processing)throw Error('AI 분류가 끝난 뒤 가져오세요');
+  check();if(!here()||!box.open)throw Error('채팅이 변경됐어요.');
+  const prior=db(),{next,added,skipped}=charm.plan(prior,selected());
+  if(!added.length)return toastr.info('선택 항목이 없거나 이미 가져온 기억이에요.');
+  if(!confirm(branch+' · '+added.length+'건 추가 / 중복·차단 '+skipped+'건 제외. 기존 직전 취소 기록은 교체됩니다. 계속할까요?'))return;
+  const prev=structuredClone(prior);delete prev.undo;
+  next.undo={prev,batch:'import-'+Date.now(),migration:true};
+  if(await save(next)){box.close();toastr.success(added.length+'건 가져오기 완료');render()}
+ });
+ regroup();draw();box.showModal();
+}
+
 const badge = btn($('#send_but')?.parentElement || $('#send_form') || document.body, 'As Is', () => busy ? open('수집') : collect()); badge.id = 'asis-badge';
 $('#send_but')?.before(badge);
 badge.oncontextmenu = e => { e.preventDefault(); open(); };
@@ -431,10 +513,20 @@ const views = {
     const x = ctx(), wait = pending(), ids = wait.slice(0, opts.step), profile = (x.extensionSettings.connectionManager?.profiles || []).find(a => a.id === opts.profile);
     if (busy) btn(p, '멈추기', stop);
     else {
+      btn(p,'참메모리 · 참결 가져오기',()=>importCharm());
+      const files=elm(p,'input','',{type:'file',accept:'.json,application/json',multiple:true,hidden:true});
+      btn(p,'참메모리 JSON 선택',()=>files.click());
+      files.onchange=async()=>{
+        const key=id(),meta=ctx().chatMetadata;
+        try{
+          const data=await Promise.all([...files.files].map(async f=>JSON.parse((await f.text()).replace(/^\uFEFF/,''))));
+          if(data.length&&key===id()&&meta===ctx().chatMetadata)await importCharm(data);
+        }catch(e){error(e instanceof SyntaxError?Error('JSON 형식이 올바르지 않아요'):e)}finally{files.value=''}
+      };
       btn(p, '다음 구간 수집', () => collect());
       if (wait.length > opts.step) btn(p, '남은 구간 모두', collectAll);
       btn(p, '캐릭터·페르소나 분석', analyzeCard);
-      if (db().undo) btn(p, '직전 수집 취소', async () => { check(); const u = db().undo; await save(core.reindex(structuredClone(u.prev), x.chat), chat => core.restore(chat, u.batch)); status = '수집 취소됨'; refresh(); });
+      if (db().undo) btn(p, db().undo.migration?'가져오기 취소':'직전 수집 취소', async () => { check(); const u = db().undo; await save(core.reindex(structuredClone(u.prev), x.chat), chat => core.restore(chat, u.batch)); status = '수집 취소됨'; refresh(); });
       btn(p, 'As Is 숨김 전체 복원', async () => { check(); await save({ ...db(), eligible: {} }, chat => core.restore(chat, null)); toastr.info('숨긴 원문을 모두 복원했어요'); });
     }
     const info = elm(dlg, 'small', '미수집 ' + wait.length + '개 · 보낼 모델: ' + (profile?.name || '선택 안 함'));
@@ -567,7 +659,7 @@ function render() {
   elm(dlg, 'small', busy ? busy + '…' : status || '현재 채팅 · 기억 ' + db().facts.length + '개');
   views[tab](elm(dlg, 'section'));
 }
-dlg.onclose = () => { picker?.close(); if (tab === '편집') tab = '기억'; };
+dlg.onclose = () => { migration?.close(); picker?.close(); if (tab === '편집') tab = '기억'; };
 
 /* ───────── SillyTavern 이벤트 ───────── */
 

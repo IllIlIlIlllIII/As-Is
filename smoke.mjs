@@ -117,4 +117,17 @@ assert.equal(popup.querySelectorAll('button').length,2);
 await click('Jev · NanoGPT');assert.equal(opts.judgeMode,'nano');
 assert.ok(dlg.querySelectorAll('input').some(e=>e.placeholder==='NanoGPT API 키'));
 console.log('Picker OK');
+ctx.characters=[{avatar:'Emily.png'}];ctx.characterId=0;
+opts.auto=false;opts.embed=false;
+const old=JSON.stringify(ctx.chat),size=ctx.chatMetadata.asIs.facts.length;
+globalThis.fetch=async(url,o)=>url.startsWith('/user/files/')?
+ {ok:true,text:async()=>JSON.stringify(url.includes('grain')?{world:{people:[{name:'민준',intro:'본가 직원'}]}}:{memories:[{text:'우유 선호',category:'habit'}]})}:nativeFetch(url,o);
+await click('수집');await click('참메모리 · 참결 가져오기');
+assert.equal(ctx.chatMetadata.asIs.facts.length,size);
+await click('선택한 기억 가져오기');assert.deepEqual(errors,[]);
+assert.equal(ctx.chatMetadata.asIs.facts.length,size+2);
+assert.equal(JSON.stringify(ctx.chat),old);
+await click('가져오기 취소');assert.equal(ctx.chatMetadata.asIs.facts.length,size);
+assert.equal(JSON.stringify(ctx.chat),old);
+console.log('참결 미리보기 · 저장 · 취소 OK');
 process.exit(0);
