@@ -1,7 +1,7 @@
-import * as jev from './jev.js?v=061';
-import * as core from './core.js?v=061';
-import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=061';
-import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=061';
+import * as jev from './jev.js?v=062';
+import * as core from './core.js?v=062';
+import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=062';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=062';
 
 const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
 const ctx = () => SillyTavern.getContext(), c = ctx();
@@ -31,8 +31,36 @@ function elm(parent, tag, label = '', attrs = {}) {
 const btn = (p, t, fn, on = false) => elm(p, 'button', t, { type: 'button', className: on ? 'on' : '', onclick: async () => { try { await fn(); } catch (e) { error(e); } } });
 const error = e => { status = e.message; toastr.error(status, 'As Is'); refresh(); };
 const saveOpts = () => ctx().saveSettingsDebounced();
+let picker;
 function select(p, values, value) {
-  const el = elm(p, 'select'); for (const [k, t] of values) el.add(new Option(t, k)); el.value = value; return el;
+  const title=p.tagName==="LABEL"&&p.firstChild?.textContent||'항목 선택';
+  const trigger=btn(p,'',()=>{
+    picker?.close();
+    const box=picker=elm(document.body,'dialog','',{id:'asis-choices'});
+    const head=elm(box,'header');elm(head,'strong',title.length<30?title:'항목 선택');
+    btn(head,'닫기',()=>box.close());
+    const search=elm(box,'input','',{type:'search',placeholder:'목록 검색',autocomplete:'off'});
+    const list=elm(box,'div');
+    function draw(){
+      list.replaceChildren();
+      for(const [key,text] of values){
+        if(!String(text).toLowerCase().includes(search.value.trim().toLowerCase()))continue;
+        const option=btn(list,text,()=>{
+          trigger.value=key;trigger.textContent=text;box.close();
+          trigger.onchange?.({target:trigger});
+        },trigger.value===key);
+        option.setAttribute('aria-pressed',String(trigger.value===key));
+      }
+      if(!list.children.length)elm(list,'p','일치하는 항목이 없어요.');
+    }
+    box.onclose=()=>{box.remove();if(picker===box)picker=null;};
+    search.oninput=draw;draw();box.showModal();
+  });
+  trigger.className='as-choice';
+  trigger.setAttribute('aria-haspopup','dialog');
+  trigger.value=value;
+  trigger.textContent=values.find(([k])=>k===value)?.[1]||'선택하세요';
+  return trigger;
 }
 const badge = btn($('#send_but')?.parentElement || $('#send_form') || document.body, 'As Is', () => busy ? open('수집') : collect()); badge.id = 'asis-badge';
 $('#send_but')?.before(badge);
@@ -257,8 +285,8 @@ async function judge(auto = true) {
   const mark = stamp(m), candidates = core.conflictCandidates(db(), chat, m.mes);
   if (!candidates.length) { if (!auto) toastr.info('등장인물과 관련된 확정 제약이 없어 검사할 것이 없어요', 'As Is'); return; }
   const profile = opts.judgeProfile || opts.profile;
-  const useJev = opts.judgeMode === 'jev';
-  if (useJev && !jev.hasKey()) throw Error('설정에서 Jev 키를 다시 입력하세요');
+  const provider=opts.judgeMode, useJev=['jev','nano'].includes(provider);
+  if (useJev && !jev.hasKey(provider)) throw Error('설정에서 Jev 키를 다시 입력하세요');
   if (!useJev && !profile) { if (!auto) needProfile(); return; }
   judging = true;
   const entry = { at, mark, time: new Date().toLocaleTimeString(), conflicts: [], unsure: [], state: '검사 중' };
@@ -267,7 +295,7 @@ async function judge(auto = true) {
     const before = chat.slice(0, at).filter(t => !t.is_system).slice(-3).map(t => ({ name: t.name, text: t.mes }));
     const raw = useJev
       ? JSON.stringify(await jev.evaluate(x, candidates, before, m.mes, opts.jevThreshold,
-          (a,b)=>{ if(id()===key) spend('Jev',a,b).catch(()=>{}); }))
+          (a,b)=>{ if(id()===key) spend('Jev',a,b).catch(()=>{}); },provider))
       : await ask('충돌 검사', profile, JUDGE, { facts: candidates.map(({ key, text, reference, tentative }) => ({ key, text, reference, tentative })), before, reply: m.mes }, 1200);
     Object.assign(entry, core.readVerdict(raw, candidates, m.mes));
     entry.state = entry.conflicts.length ? '충돌 ' + entry.conflicts.length + '건' : entry.unsure.length ? '판정 보류' : '문제 없음';
@@ -490,7 +518,7 @@ const views = {
   },
   설정(p) {
     const profiles = [['', '선택하세요'], ...(ctx().extensionSettings.connectionManager?.profiles || []).map(a => [a.id, a.name])];
-    const pick = (parent, label, k, list) => { const l = elm(parent, 'label', label); select(l, list, opts[k]).onchange = e => { opts[k] = e.target.value; saveOpts(); }; };
+    const pick = (parent, label, k, list) => { const l = elm(parent, 'label', label,{className:'field'}); select(l, list, opts[k]).onchange = e => { opts[k] = e.target.value; saveOpts(); if(k==='judgeMode')render(); }; };
     const rows = list => {
       for (const [k, t, min, max, step] of list) {
         const l = elm(elm(dlg, 'section'), 'label', t), a = elm(l, 'input', '', min !== undefined ? { type: 'number', min, max, step: step || 1, value: opts[k] } : { type: 'checkbox', checked: opts[k] });
@@ -513,15 +541,17 @@ const views = {
     if (opts.embed && id()) btn(elm(dlg, 'section'), '이 채팅의 임베딩 색인 다시 만들기', async () => { await dropIndex(ctx(), id()); const n = await syncIndex(ctx(), id(), db().facts, t => spend('임베딩', t).catch(() => {})); notice = ''; toastr.success(n + '건을 색인했어요', 'As Is'); });
     elm(dlg, 'b', '충돌 검사');
     rows([['judge', '답변을 받은 뒤 설정 충돌 검사'], ['regen', '충돌이면 한 번만 자동으로 다시 생성']]);
-    pick(elm(dlg,'section'),'검사 방식','judgeMode',[['profile','연결 프로필'],['jev','Jev · TypeSafe']]);
+    pick(elm(dlg,'section'),'검사 방식','judgeMode',[['profile','연결 프로필'],['jev','Jev · TypeSafe'],['nano','Jev · NanoGPT']]);
+    const provider=opts.judgeMode==='nano'?'nano':'jev', brand=provider==='nano'?'NanoGPT':'TypeSafe';
     const jevBox=elm(dlg,'details');
-    elm(jevBox,'summary','Jev 설정 · '+(jev.hasKey()?'키 입력됨':'키 없음'));
-    elm(jevBox,'small','검사 시 실리태번 서버를 통해 TypeSafe에 직전 대화 최대 3개, 마지막 답변, 관련 설정을 보냅니다. 키는 새로고침하면 지워집니다. 연결 테스트는 ping만 보냅니다.');
+    jevBox.open=opts.judgeMode!=='profile';
+    elm(jevBox,'summary',brand+' Jev 설정 · '+(jev.hasKey(provider)?'키 입력됨':'키 없음'));
+    elm(jevBox,'small','검사 시 실리태번 서버를 통해 '+brand+'에 직전 대화 최대 3개, 마지막 답변, 관련 설정을 보냅니다. 키는 새로고침하면 지워집니다. 연결 테스트는 ping만 보냅니다.');
     const jr=elm(jevBox,'section');
-    const password=elm(jr,'input','',{type:'password',autocomplete:'off',placeholder:'Jev API 키'});
-    btn(jr,'키 적용',()=>{if(!password.value.trim())throw Error('키를 입력하세요');jev.setKey(password.value);password.value='';toastr.success('현재 페이지에 Jev 키 적용');render()});
-    btn(jr,'연결 테스트',async()=>{const score=await jev.ping(ctx());toastr.success('Jev 응답 확인 · '+score.toFixed(3))});
-    btn(jr,'키 지우기',()=>{jev.setKey('');password.value='';render()});
+    const password=elm(jr,'input','',{type:'password',autocomplete:'off',placeholder:brand+' API 키'});
+    btn(jr,'키 적용',()=>{if(!password.value.trim())throw Error('키를 입력하세요');jev.setKey(password.value,provider);password.value='';toastr.success('현재 페이지에 Jev 키 적용');render()});
+    btn(jr,'연결 테스트',async()=>{const score=await jev.ping(ctx(),provider);toastr.success(brand+' Jev 응답 확인 · '+score.toFixed(3))});
+    btn(jr,'키 지우기',()=>{jev.setKey('',provider);password.value='';render()});
     rows([['jevThreshold','Jev 충돌 기준',0.55,0.99,0.01]]);
     pick(elm(dlg, 'section'), '검사용 연결 프로필', 'judgeProfile', [['', '수집용과 같게'], ...profiles.slice(1)]);
     elm(dlg, 'b', 'Hide');
@@ -537,7 +567,7 @@ function render() {
   elm(dlg, 'small', busy ? busy + '…' : status || '현재 채팅 · 기억 ' + db().facts.length + '개');
   views[tab](elm(dlg, 'section'));
 }
-dlg.onclose = () => { if (tab === '편집') tab = '기억'; };
+dlg.onclose = () => { picker?.close(); if (tab === '편집') tab = '기억'; };
 
 /* ───────── SillyTavern 이벤트 ───────── */
 

@@ -46,3 +46,16 @@ for(const [n,conflicts,unsure] of [[.95,1,0],[.61,0,1],[.05,0,0]]){
 score=null;await assert.rejects(ping(ctx),/점수/);
 globalThis.fetch=async()=>({ok:false,status:401});await assert.rejects(ping(ctx),/401/);
 console.log('시간, 이동, 호칭, Jev 모의 요청 OK');
+setKey('type-only');
+await assert.rejects(ping(ctx,'nano'),/키/);
+setKey('nano-only','nano');
+const seen=[];
+globalThis.fetch=async(url,req)=>{
+ const data=JSON.parse(req.body),k=Object.keys(JSON.parse(data.custom_include_body).questions)[0];
+ seen.push([data.custom_url,data.model,JSON.parse(data.custom_include_headers).Authorization]);
+ return {ok:true,json:async()=>({answers:{[k]:{noul:.9}}})};
+};
+await ping(ctx,'nano');await evaluate(ctx,c,[],reply,.85,null,'nano');await ping(ctx);
+const nano=['https://nano-gpt.com/api/v1/systemone?via=','typesafe/jev-latest','Bearer nano-only'];
+assert.deepEqual(seen,[nano,nano,['https://api.typesafe.ai/v1/systemone?via=','jev-latest','Bearer type-only']]);
+console.log('NanoGPT request isolation OK');
