@@ -1,0 +1,570 @@
+import * as jev from './jev.js?v=061';
+import * as core from './core.js?v=061';
+import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=061';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=061';
+
+const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
+const ctx = () => SillyTavern.getContext(), c = ctx();
+const DEFAULTS = {
+  auto: false, skip: true, hide: false, step: 20, keep: 20, keepTokens: 0, budget: 800, reply: 3000, profile: '', reference: false,
+  dedupe: true, embed: false, embedMin: 0.35, judge: false, judgeProfile: '', judgeMode:'profile', jevThreshold:0.85, regen: false,
+};
+const opts = c.extensionSettings.asIs ??= {};
+for (const [k, v] of Object.entries(DEFAULTS)) opts[k] ??= v;
+
+const db = () => ctx().chatMetadata.asIs ?? fresh();
+const id = () => ctx().getCurrentChatId();
+const $ = s => document.querySelector(s);
+const pending = () => core.pending(db(), ctx().chat);
+const dlg = document.body.appendChild(document.createElement('dialog')); dlg.id = 'asis';
+
+let tab = '기억', query = '', filter = '', only = '', shown = 60, status = '', timer;
+let busy = '', writing = false, stopper = null, stopAll = false;
+let last = null, version = 0, running = null, preparing = 0, notice = '';
+let records = [], checks = [], judging = false, retried = '';
+
+/* ───────── 화면 도구 ───────── */
+
+function elm(parent, tag, label = '', attrs = {}) {
+  const el = document.createElement(tag); el.textContent = label; Object.assign(el, attrs); parent.append(el); return el;
+}
+const btn = (p, t, fn, on = false) => elm(p, 'button', t, { type: 'button', className: on ? 'on' : '', onclick: async () => { try { await fn(); } catch (e) { error(e); } } });
+const error = e => { status = e.message; toastr.error(status, 'As Is'); refresh(); };
+const saveOpts = () => ctx().saveSettingsDebounced();
+function select(p, values, value) {
+  const el = elm(p, 'select'); for (const [k, t] of values) el.add(new Option(t, k)); el.value = value; return el;
+}
+const badge = btn($('#send_but')?.parentElement || $('#send_form') || document.body, 'As Is', () => busy ? open('수집') : collect()); badge.id = 'asis-badge';
+$('#send_but')?.before(badge);
+badge.oncontextmenu = e => { e.preventDefault(); open(); };
+function open(to) { if (to) tab = to; if (tab === '편집') tab = '기억'; render(); if (!dlg.open) dlg.showModal(); }
+btn($('#extensions_settings2') || $('#extensions_settings') || document.body, 'As Is · 기억 관리', () => open()).id = 'asis-open';
+if ($('#extensionsMenu')) {
+  const item = btn($('#extensionsMenu'), 'As Is · 기억 관리', () => open());
+  item.className = 'list-group-item'; item.id = 'asis-menu';
+}
+function refresh() {
+  const n = pending().length, warn = checks.some(k => k.conflicts?.length && !k.closed) || db().held?.length;
+  badge.textContent = busy ? '⟳' : 'As ' + n + (opts.auto ? '/' + opts.step : '') + (warn ? ' !' : '');
+  badge.title = busy || '클릭 수집 · 길게 누르거나 우클릭 관리';
+  if (dlg.open && !['편집', '설정'].includes(tab) && !(dlg.contains?.(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName))) render();
+}
+
+/* ───────── 비용 기록 · 채팅별, 추정치 ───────── */
+
+const KINDS = ['수집', '카드 분석', '충돌 검사', 'Jev', '임베딩'];
+function log() { return ctx().chatMetadata.asIsLog ??= { usage: {}, flags: {} }; }
+async function spend(kind, input, output = '') {
+  const x = ctx(), book = log();
+  const [a, b] = await Promise.all([x.getTokenCountAsync(input), output ? x.getTokenCountAsync(output) : 0]);
+  const u = book.usage[kind] ??= { calls: 0, input: 0, output: 0 };
+  u.calls++; u.input += a; u.output += b;
+}
+async function ask(kind, profile, system, input, max, signal) {
+  const x = ctx(), body = JSON.stringify(input);
+  const res = await x.ConnectionManagerRequestService.sendRequest(profile, [{ role: 'system', content: system }, { role: 'user', content: body }], max, { signal });
+  const text = res?.content ?? res;
+  if (id()) spend(kind, system + body, String(text ?? '')).catch(() => {});
+  return text;
+}
+
+/* ───────── 저장 ───────── */
+
+/**
+ * SillyTavern의 saveChat은 서버 저장이 실패해도 예외를 던지지 않는다.
+ * 저장이 끝날 때까지 저장 요청의 응답만 지켜보고, 성공을 확인하지 못하면 실패로 본다.
+ */
+async function persist(x) {
+  const original = globalThis.fetch; let ok = null, active = true;
+  const watch = async function (...args) {
+    const url = String(args[0]?.url ?? args[0]);
+    if (!active || !/\/api\/chats\/(?:group\/)?save\b/.test(url)) return original.apply(this, args);
+    try { const r = await original.apply(this, args); ok = r.ok; return r; } catch (e) { ok = false; throw e; }
+  };
+  globalThis.fetch = watch;
+  try { if (await x.saveChat() === false) ok = false; }
+  finally { active = false; if (globalThis.fetch === watch) globalThis.fetch = original; }
+  if (!ok) throw Error(ok === null ? '저장 요청을 확인하지 못했어요 · 변경을 되돌렸습니다' : '채팅 저장 실패 · 변경을 되돌렸습니다');
+}
+async function save(next, touch) {
+  const x = ctx(), key = id(), meta = x.chatMetadata, prior = meta.asIs, chat = x.chat;
+  const before = touch ? chat.map(m => [m, m.is_system, m.extra?.asIsHidden, m.extra?.asIsKeep]) : [];
+  const toggled = [];
+  writing = true;
+  try {
+    meta.asIs = next;
+    if (touch) { touch(chat); before.forEach(([m, h], i) => { if (!!h !== !!m.is_system) toggled.push(i); }); }
+    await persist(x);
+  } catch (e) {
+    if (meta.asIs === next) { if (prior === undefined) delete meta.asIs; else meta.asIs = prior; }
+    for (const [m, h, b, k] of before) {
+      m.is_system = h;
+      if (m.extra) for (const [name, v] of [['asIsHidden', b], ['asIsKeep', k]]) if (v === undefined) delete m.extra[name]; else m.extra[name] = v;
+    }
+    throw e;
+  } finally { writing = false; }
+  if (id() !== key || ctx().chatMetadata.asIs !== next) return false;
+  for (const i of toggled) $('#chat .mes[mesid="' + i + '"]')?.setAttribute?.('is_system', String(!!chat[i].is_system));
+  refresh(); await inject()?.catch(error); index();
+  return true;
+}
+function check() {
+  if (!id()) throw Error('채팅을 먼저 열어주세요');
+  if (busy || writing) throw Error('다른 작업을 처리하고 있어요');
+}
+async function edit(fn) {
+  check(); const next = structuredClone(db()); delete next.undo; fn(next); core.refreshStale(next, ctx().chat); await save(next);
+}
+
+/* ───────── 주입 ───────── */
+
+const put = (name, text, depth = 1) => ctx().setExtensionPrompt(name, text, 1, depth, false, 0);
+function index() {
+  if (!opts.embed || !id()) return;
+  const x = ctx(), key = id();
+  syncIndex(x, key, db().facts, t => { if (id() === key) spend('임베딩', t).catch(() => {}); }).then(() => { notice = ''; }).catch(e => { notice = e.message; });
+}
+async function compute({ type = '', semantic = false } = {}) {
+  const v = ++version, x = ctx(), key = id(), state = db();
+  let chat = x.chat;
+  // 다시 만드는 답변은 버려질 내용이므로 장면 판단에서 뺀다.
+  if (['swipe', 'regenerate'].includes(type) && chat.length && !chat.at(-1).is_user) chat = chat.slice(0, -1);
+  const tl = core.clock(state, chat), { scene } = core.sceneFor(chat, tl);
+  let near, trouble = '';
+  if (opts.embed && semantic) {
+    try { near = await searchIndex(x, key, state.facts, scene, opts.embedMin, t => spend('임베딩', t).catch(() => {})); } catch (e) { trouble = e.message + ' · 이름 검색만 사용'; }
+  }
+  const result = await core.build(state, scene, opts.budget, t => x.getTokenCountAsync(t), chat, tl.boundary, { semantic: near, hubs: [x.name1], dedupe: opts.dedupe });
+  if (v !== version || key !== id()) return;
+  if (trouble) result.log.push('⚠ ' + trouble);
+  last = result; put('as_is', result.prompt);
+}
+function inject(o) {
+  if (preparing && !o?.type) return running;
+  return running = compute(o);
+}
+async function prepare(type = 'normal', dry = false) {
+  const key = id(); if (!key) return;
+  preparing++;
+  try {
+    // 일반 전송은 이 뒤에 사용자 메시지가 저장되면서 한 번 더 계산된다. 임베딩은 그때만 부른다.
+    const typed = type !== 'sent' && !['swipe', 'regenerate', 'continue'].includes(type) && $('#send_textarea')?.value;
+    let mine;
+    do { mine = inject({ type, semantic: !dry && !typed && type !== 'quiet' }); await mine; } while (running !== mine);
+    if (id() !== key || dry || type === 'quiet' || !last) return;
+    if (typed) return;
+    records = [{ ...last, time: new Date().toLocaleTimeString(), sent: null }, ...records].slice(0, 10);
+    if (last.missing.length) toastr.warning('고정 기억 ' + last.missing.length + '개가 예산을 넘어 빠졌어요', 'As Is');
+  } catch (e) {
+    if (id() === key) { put('as_is', ''); last = null; error(e); }
+  } finally { preparing--; }
+}
+/** 최종 프롬프트에 주입 문안이 실제로 들어갔는지 확인한다. */
+function trace(text, dry) {
+  const r = records[0];
+  if (dry || !r || r.sent !== null || !r.prompt || !text) return;
+  r.sent = text.includes(r.prompt.trim());
+}
+const flatten = chat => chat.map(m => typeof m.content === 'string' ? m.content : (m.content || []).map?.(p => p.text || '').join('\n') || '').join('\n');
+
+/* ───────── 수집 ───────── */
+
+const lock = (x, ids) => { const marks = ids.map(i => stamp(x.chat[i])), key = id(), was = x.chatMetadata.asIs; return () => id() === key && ctx().chatMetadata.asIs === was && ids.every((i, n) => ctx().chat[i] && stamp(ctx().chat[i]) === marks[n]); };
+const needProfile = () => { if (opts.profile) return false; toastr.info('수집용 연결 프로필을 먼저 골라주세요', 'As Is'); open('설정'); return true; };
+function requestFor(ids, state = db()) {
+  const x = ctx(), input = { ...core.relevantFacts(state, x.chat, ids), messages: ids.map(i => ({ id: i, name: x.chat[i].name, text: x.chat[i].mes })) };
+  if (opts.reference) {
+    const card = x.characters?.[x.characterId];
+    input.reference = { note: '해석용. 여기서만 나온 내용은 추출 금지', character: card?.description?.slice(0, 4500), persona: x.powerUserSettings?.persona_description?.slice(0, 2500) };
+  }
+  return input;
+}
+async function collect(range, quiet = false) {
+  check();
+  if (needProfile()) return false;
+  const x = ctx(), ids = range || pending().slice(0, opts.step);
+  if (!ids.length) { if (!quiet) toastr.info('미수집 메시지가 없어요'); return false; }
+  const key = id(), same = lock(x, ids), prev = structuredClone(db()); delete prev.undo;
+  const manual = !!range && !quiet;
+  busy = '#' + ids[0] + '–' + ids.at(-1) + ' 수집 중'; stopper = new AbortController(); refresh();
+  try {
+    const raw = await ask('수집', opts.profile, COLLECT, requestFor(ids, prev), opts.reply, stopper.signal);
+    if (stopper.signal.aborted) throw Error('수집을 멈췄어요');
+    if (!same()) throw Error('채팅 변경으로 수집 취소 · 다시 시도하세요');
+    const next = core.merge(prev, x.chat, ids, raw, manual, log().flags), batch = String(Date.now()), r = next.report;
+    next.undo = { prev, batch };
+    if (!await save(next)) return false;
+    if (opts.hide && !manual && ids.some(i => next.eligible[i])) {
+      const keep = await core.keepCount(x.chat, opts.keep, opts.keepTokens, t => x.getTokenCountAsync(t));
+      if (id() !== key || ctx().chatMetadata.asIs !== next) return false;
+      await save(next, chat => core.hide(next, chat, keep, batch));
+    }
+    status = '#' + ids[0] + '–' + ids.at(-1) + ' 완료 · 반영 ' + r.applied + (r.held ? ' · 확인 필요 ' + r.held : '') + (r.bad ? ' · 형식 오류 ' + r.bad : '');
+    if (!quiet) toastr.success(status, 'As Is');
+    return true;
+  } catch (e) {
+    throw stopper?.signal.aborted && id() === key ? Error('수집을 멈췄어요') : e;
+  } finally { busy = ''; stopper = null; refresh(); }
+}
+async function collectAll() {
+  const n = pending().length, calls = Math.ceil(n / opts.step);
+  if (!n || needProfile()) return;
+  if (!confirm('남은 메시지 ' + n + '개를 ' + calls + '번에 나누어 수집할까요? 호출마다 비용이 발생할 수 있습니다.')) return;
+  const key = id(); let done = 0; stopAll = false;
+  while (!stopAll && id() === key && pending().length && await collect(pending().slice(0, opts.step), true)) done++;
+  toastr.info(done + '번 수집했어요', 'As Is');
+}
+const stop = () => { stopAll = true; stopper?.abort(); };
+
+/* ───────── 캐릭터·페르소나 분석 ───────── */
+
+async function cards() {
+  const x = ctx(), group = x.groupId && x.groups?.find(g => g.id === x.groupId);
+  if (group) await x.unshallowGroupMembers?.(x.groupId); else if (x.characterId !== undefined) await x.unshallowCharacter?.(x.characterId);
+  const all = ctx().characters || [], list = group ? all.filter(a => group.members.includes(a.avatar)).slice(0, 6) : [all[x.characterId]].filter(Boolean);
+  const size = Math.floor(12000 / Math.max(1, list.length));
+  return {
+    characters: list.map(a => ({ name: a.name, description: String(a.description || '').slice(0, size), personality: String(a.personality || '').slice(0, 1500), scenario: String(a.scenario || '').slice(0, 1500) })),
+    user: { name: x.name1, persona: String(x.powerUserSettings?.persona_description || '').slice(0, 4000) },
+  };
+}
+const cardMark = input => String(core.hashText(JSON.stringify(input)));
+async function analyzeCard() {
+  check(); if (needProfile()) return;
+  const key = id(), x = ctx(), was = x.chatMetadata.asIs;
+  busy = '캐릭터·페르소나 분석 중'; stopper = new AbortController(); refresh();
+  try {
+    const input = await cards();
+    const raw = await ask('카드 분석', opts.profile, CARD, input, opts.reply, stopper.signal);
+    if (id() !== key || ctx().chatMetadata.asIs !== was) throw Error('채팅 변경으로 분석 취소');
+    const prev = structuredClone(db()); delete prev.undo;
+    const next = core.mergeCard(prev, raw, cardMark(input));
+    await save(next); status = '카드에서 기본 설정 ' + next.report.applied + '건 추가'; toastr.success(status, 'As Is');
+  } finally { busy = ''; stopper = null; refresh(); }
+}
+
+/* ───────── 충돌 검사와 재생성 ───────── */
+
+async function idle(ms = 15000) {
+  const end = Date.now() + ms;
+  while (ctx().isGenerating?.() && Date.now() < end) await new Promise(r => setTimeout(r, 200));
+  return !ctx().isGenerating?.();
+}
+async function judge(auto = true) {
+  const x = ctx(), chat = x.chat, at = chat.length - 1, m = chat[at], key = id();
+  if (!m || m.is_user || m.is_system || !m.mes) { if (!auto) throw Error('마지막 메시지가 캐릭터 답변이 아니에요'); return; }
+  if (judging) return;
+  const mark = stamp(m), candidates = core.conflictCandidates(db(), chat, m.mes);
+  if (!candidates.length) { if (!auto) toastr.info('등장인물과 관련된 확정 제약이 없어 검사할 것이 없어요', 'As Is'); return; }
+  const profile = opts.judgeProfile || opts.profile;
+  const useJev = opts.judgeMode === 'jev';
+  if (useJev && !jev.hasKey()) throw Error('설정에서 Jev 키를 다시 입력하세요');
+  if (!useJev && !profile) { if (!auto) needProfile(); return; }
+  judging = true;
+  const entry = { at, mark, time: new Date().toLocaleTimeString(), conflicts: [], unsure: [], state: '검사 중' };
+  checks = [entry, ...checks.filter(k => k.mark !== mark)].slice(0, 10); refresh();
+  try {
+    const before = chat.slice(0, at).filter(t => !t.is_system).slice(-3).map(t => ({ name: t.name, text: t.mes }));
+    const raw = useJev
+      ? JSON.stringify(await jev.evaluate(x, candidates, before, m.mes, opts.jevThreshold,
+          (a,b)=>{ if(id()===key) spend('Jev',a,b).catch(()=>{}); }))
+      : await ask('충돌 검사', profile, JUDGE, { facts: candidates.map(({ key, text, reference, tentative }) => ({ key, text, reference, tentative })), before, reply: m.mes }, 1200);
+    Object.assign(entry, core.readVerdict(raw, candidates, m.mes));
+    entry.state = entry.conflicts.length ? '충돌 ' + entry.conflicts.length + '건' : entry.unsure.length ? '판정 보류' : '문제 없음';
+    if (id() !== key || ctx().chat.length - 1 !== at || stamp(ctx().chat[at]) !== mark) { entry.state += ' · 이미 바뀐 답변'; entry.closed = true; return; }
+    if (!entry.conflicts.length) return;
+    log().flags[mark] = [...new Set(entry.conflicts.map(k => k.who))];
+    toastr.warning(entry.conflicts.map(k => k.reason || k.text).join('\n'), 'As Is · 설정 충돌');
+  } catch (e) {
+    // 검사 실패는 채팅을 막지 않는다.
+    entry.state = '판정 보류 · ' + e.message; if (!auto) throw e;
+  } finally { judging = false; refresh(); }
+  if (auto && opts.regen && entry.conflicts.length) {
+    const turn = key + '/' + at + '/' + (at ? stamp(chat[at - 1]) : '');
+    if (retried === turn) { entry.state += ' · 재생성 후에도 남음'; refresh(); return; }
+    retried = turn; await regenerate(entry);
+  }
+}
+async function regenerate(entry) {
+  if (!await idle()) throw Error('답변 생성이 끝난 뒤 다시 시도하세요');
+  const x = ctx(), m = x.chat.at(-1);
+  if (x.chat.length - 1 !== entry.at || stamp(m) !== entry.mark) throw Error('이미 바뀐 답변이에요');
+  if (Array.isArray(m.swipes) && m.swipe_id !== m.swipes.length - 1) throw Error('마지막 스와이프로 이동한 뒤 다시 시도하세요');
+  entry.closed = true; entry.state += ' · 다시 생성함';
+  put('as_is_fix', retryHint(entry.conflicts), 0);
+  try { await x.swipe.right(null, {}); } catch (e) { put('as_is_fix', ''); throw e; }
+}
+
+/* ───────── 화면 ───────── */
+
+function editor(old) {
+  check(); tab = '편집'; dlg.replaceChildren(); const key = id(), was = ctx().chatMetadata.asIs;
+  elm(dlg, 'b', old ? '기억 수정' : '기억 추가');
+  const row = elm(dlg, 'section');
+  const labeled = (t, make) => { const l = elm(row, 'label', t); l.className = 'field'; return make(l); };
+  const type = labeled('유형', l => select(l, types.map(x => [x, x]), old?.type || '설정'));
+  const name = labeled('항목명', l => elm(l, 'input', '', { placeholder: '예) 마리아 근무지', value: old?.key || '' }));
+  const who = labeled('인물', l => elm(l, 'input', '', { placeholder: '인물 이름', value: old?.who || '' }));
+  const role = labeled('속성', l => select(l, roles.map(t => [t, t]), old?.role || '기타'));
+  const place = labeled('장소', l => elm(l, 'input', '', { placeholder: '장소 대표명', value: old?.place || '' }));
+  const body = labeled('내용', l => elm(l, 'textarea', '', { rows: 4, placeholder: '확정된 사실', value: old?.text || '' }));
+  const links = labeled('연결어 · 쉼표로 구분', l => elm(l, 'input', '', { placeholder: '인물, 장소, 별칭', value: old?.links.join(', ') || '' }));
+  const due = labeled('기간 · 지금부터 며칠 (부재·일정, 비워도 됨)', l => elm(l, 'input', '', { type: 'number', min: 0, value: old?.due ?? '' }));
+  elm(dlg, 'small', '직접 수정하면 자동 변경을 잠급니다. 별칭 항목은 장소 또는 인물에 대표명을, 연결어에 별칭을 넣으세요.');
+  const p = elm(dlg, 'section');
+  btn(p, '저장', async () => {
+    if (key !== id() || was !== ctx().chatMetadata.asIs) throw Error('기억이 변경됐어요. 다시 열어주세요');
+    const k = name.value.trim(), chat = ctx().chat;
+    if (!k || !body.value.trim() || db().facts.some(f => f.key === k && k !== old?.key)) throw Error('항목명 중복 또는 내용 누락');
+    const identity = { who: who.value.trim(), role: role.value, place: place.value.trim() }, sk = slot(identity);
+    if (sk && db().facts.some(f => f.key !== old?.key && slot(f) === sk)) throw Error('같은 인물의 속성이 있어요. 기존 항목을 수정하세요.');
+    await edit(d => {
+      d.facts = d.facts.filter(f => f.key !== old?.key); for (const x of [k, sk].filter(Boolean)) core.unblock(d, x);
+      const at = chat.length - 1;
+      const next = { ...identity, key: k, text: body.value.trim(), type: type.value, links: links.value.split(',').map(x => x.trim()).filter(Boolean), pin: !!old?.pin, lock: true, at, atProof: at >= 0 ? stamp(chat[at]) : undefined };
+      if (due.value !== '' && Number(due.value) >= 0) next.due = Number(due.value);
+      d.facts.push(next);
+      if (d.held && sk) d.held = d.held.filter(h => slot(h.entry) !== sk);
+    });
+    tab = '기억'; filter = ''; only = ''; query = ''; render();
+  });
+  btn(p, '취소', () => { tab = '기억'; render(); });
+}
+function source(a, f) {
+  const chat = ctx().chat, real = core.resolve(f, chat);
+  if (f.origin === 'card') { elm(a, 'small', '캐릭터·페르소나에서 분석'); return; }
+  if (f.source == null) return;
+  if (!real) { elm(a, 'small', '원문이 바뀌었거나 삭제됨 · 주입에서 제외'); return; }
+  if (real.restored) elm(a, 'small', '최근 근거가 사라져 이전 값을 사용 중');
+  const det = elm(a, 'details'); elm(det, 'summary', real.proof ? '근거 #' + real.source : '기존 번호 참조 · 확인 필요');
+  elm(det, 'pre', chat[real.source]?.mes || '원문 없음');
+  if (f.prev?.length) elm(det, 'pre', '이전 값\n' + f.prev.map(p => (p.source == null ? '직접' : '#' + p.source) + ' ' + p.text).join('\n'));
+}
+function factCard(parent, f, tl) {
+  const chat = ctx().chat, st = stateOf(core.resolve(f, chat) || f, chat, tl), a = elm(parent, 'article');
+  if (st.state !== 'ok') a.className = 'warn';
+  elm(a, 'b', f.key);
+  elm(a, 'small', [f.type, f.origin === 'card' ? '카드' : f.source == null ? '직접 입력' : '#' + f.source, st.state === 'ok' ? '' : st.note, st.days ? describeDays(st.days) + ' 전' : '', Number.isFinite(f.due) ? '기간 ' + f.due + '일' : ''].filter(Boolean).join(' · '));
+  elm(a, 'div', (core.resolve(f, chat) || f).text); source(a, f);
+  if (f.links.length) elm(a, 'small', f.links.join(' · ')); elm(a, 'div');
+  for (const [k, t] of [['pin', '고정'], ['lock', '잠금']]) btn(a, t, () => edit(d => { d.facts.find(x => x.key === f.key)[k] = !f[k]; }), f[k]);
+  if (st.state === 'unsure') btn(a, '지금도 유효', () => edit(d => { const x = d.facts.find(x => x.key === f.key); x.at = chat.length - 1; x.atProof = stamp(chat.at(-1)); delete x.source; delete x.proof; delete x.due; }));
+  btn(a, '수정', () => editor(f));
+  btn(a, '삭제', () => confirm('삭제하고 같은 내용의 재수집을 막을까요?') && edit(d => core.bury(d, f)));
+}
+function download(name, data) {
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+  a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+const views = {
+  기억(p) {
+    btn(p, '＋ 추가', () => editor());
+    btn(p, '지금 수집', () => collect());
+    select(p, ['', ...types].map(x => [x, x || '모든 유형']), filter).onchange = e => { filter = e.target.value; shown = 60; render(); };
+    select(p, [['', '모든 상태'], ['warn', '확인 필요'], ['pin', '고정'], ['lock', '잠금'], ['card', '카드'], ['chat', '채팅']], only).onchange = e => { only = e.target.value; shown = 60; render(); };
+    const search = elm(p, 'input', '', { type: 'search', placeholder: '이름 · 장소 · 본문 검색', value: query });
+    const held = db().held || [];
+    if (held.length) {
+      const box = elm(dlg, 'details'); box.open = true; elm(box, 'summary', '확인이 필요한 변경 ' + held.length + '건');
+      held.forEach((h, i) => {
+        const a = elm(box, 'article'); a.className = 'warn'; elm(a, 'b', h.entry.key); elm(a, 'small', '#' + h.entry.source + ' · ' + h.why); elm(a, 'div', core.lineOf(h.entry));
+        btn(a, '받아들이기', () => edit(d => core.acceptHeld(d, ctx().chat, i)));
+        btn(a, '무시', () => edit(d => { d.held.splice(i, 1); }));
+      });
+    }
+    const list = elm(dlg, 'div'), chat = ctx().chat, tl = core.clock(db(), chat); list.className = 'list';
+    const draw = () => {
+      list.replaceChildren(); const q = query.trim().toLowerCase();
+      const rows = [...db().facts].reverse().filter(f => {
+        if (filter && f.type !== filter) return false;
+        if (only === 'warn' ? stateOf(f, chat, tl).state === 'ok' : only === 'card' ? f.origin !== 'card' : only === 'chat' ? f.origin === 'card' : only && !f[only]) return false;
+        return !q || [f.key, f.text, f.who, f.place, ...f.links].join('\n').toLowerCase().includes(q);
+      });
+      if (!rows.length) elm(list, 'small', db().facts.length ? '조건에 맞는 기억이 없어요' : '아직 저장된 기억이 없어요. 수집하거나 직접 추가하세요.');
+      rows.slice(0, shown).forEach(f => factCard(list, f, tl));
+      if (rows.length > shown) btn(list, '더 보기 · ' + (rows.length - shown) + '개 남음', () => { shown += 60; draw(); });
+    };
+    search.oninput = () => { query = search.value; shown = 60; draw(); };
+    draw();
+  },
+  관계(p) {
+    const groups = new Map(), chat = ctx().chat, tl = core.clock(db(), chat);
+    for (const f of db().facts) for (const k of [f.place && '장소 · ' + f.place, f.who && '인물 · ' + f.who].filter(Boolean)) {
+      if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f);
+    }
+    elm(p, 'small', groups.size ? '항목을 누르면 수정할 수 있어요.' : '기억에서 인물과 장소를 지정하거나 새로 수집하세요.');
+    for (const [k, items] of [...groups].sort((a, b) => a[0].localeCompare(b[0], 'ko'))) {
+      const card = elm(dlg, 'article'); elm(card, 'b', k);
+      for (const f of items) { const row = elm(card, 'div'); btn(row, f.role || '기타', () => editor(f)); elm(row, 'span', ' ' + (stateOf(f, chat, tl).state === 'ok' ? '' : '⚠ ') + f.key + ' · ' + f.text); }
+    }
+  },
+  수집(p) {
+    const x = ctx(), wait = pending(), ids = wait.slice(0, opts.step), profile = (x.extensionSettings.connectionManager?.profiles || []).find(a => a.id === opts.profile);
+    if (busy) btn(p, '멈추기', stop);
+    else {
+      btn(p, '다음 구간 수집', () => collect());
+      if (wait.length > opts.step) btn(p, '남은 구간 모두', collectAll);
+      btn(p, '캐릭터·페르소나 분석', analyzeCard);
+      if (db().undo) btn(p, '직전 수집 취소', async () => { check(); const u = db().undo; await save(core.reindex(structuredClone(u.prev), x.chat), chat => core.restore(chat, u.batch)); status = '수집 취소됨'; refresh(); });
+      btn(p, 'As Is 숨김 전체 복원', async () => { check(); await save({ ...db(), eligible: {} }, chat => core.restore(chat, null)); toastr.info('숨긴 원문을 모두 복원했어요'); });
+    }
+    const info = elm(dlg, 'small', '미수집 ' + wait.length + '개 · 보낼 모델: ' + (profile?.name || '선택 안 함'));
+    if (ids.length && x.chat.length) x.getTokenCountAsync(COLLECT + JSON.stringify(requestFor(ids))).then(n => { info.textContent += ' · 다음 전송 #' + ids[0] + '–' + ids.at(-1) + ', 약 ' + n + ' 토큰'; }).catch(() => {});
+    if (db().card) cards().then(i => { if (cardMark(i) !== db().card) elm(info, 'div', '카드나 페르소나가 분석 이후 바뀌었어요. 다시 분석하세요.'); }).catch(() => {});
+
+    const r = elm(dlg, 'section'); elm(r, 'b', '범위 재수집');
+    const from = elm(r, 'input', '', { type: 'number', min: 0, placeholder: '시작' }), to = elm(r, 'input', '', { type: 'number', min: 0, placeholder: '끝' });
+    btn(r, '재수집', () => {
+      const a = +from.value, b = +to.value, chat = ctx().chat;
+      if (from.value === '' || to.value === '' || b < a || b >= chat.length || b - a >= 100) throw Error('범위를 확인하세요 · 최대 100개, 마지막 번호 ' + (chat.length - 1));
+      return collect(chat.map((_, i) => i).filter(i => i >= a && i <= b && chat[i].mes && (!chat[i].is_system || chat[i].extra?.asIsHidden)));
+    });
+
+    const t = elm(dlg, 'details'), tl = core.clock(db(), x.chat);
+    elm(t, 'summary', '이야기 속 경과 시간 · ' + (tl.now ? describeDays(tl.now) : '점프 없음'));
+    elm(t, 'small', '잘못 감지한 점프를 끄거나 놓친 점프를 추가하세요. 일수를 바꾸면 부재와 일정의 유효 여부가 다시 계산됩니다.');
+    const setSkip = (i, days) => edit(d => { const k = stamp(ctx().chat[i]); d.skips ??= {}; if (days === null) delete d.skips[k]; else d.skips[k] = days; });
+    for (const e of [...tl.events].reverse().slice(0, 40)) {
+      const row = elm(t, 'section'); elm(row, 'span', '#' + e.i + ' · ' + e.text + ' · ' + (e.days ? describeDays(e.days) : '무시함') + (e.fixed ? ' (직접)' : ''));
+      if (e.fixed) btn(row, '자동값으로', () => setSkip(e.i, null)); else btn(row, '무시', () => setSkip(e.i, 0));
+    }
+    const add = elm(t, 'section'), no = elm(add, 'input', '', { type: 'number', min: 0, placeholder: '메시지' }), days = elm(add, 'input', '', { type: 'number', min: 0, placeholder: '일수' });
+    btn(add, '점프 추가', () => { if (!ctx().chat[+no.value] || no.value === '' || !(+days.value > 0)) throw Error('메시지 번호와 일수를 확인하세요'); return setSkip(+no.value, +days.value); });
+
+    if (db().blocked.length) {
+      const b = elm(dlg, 'details'); elm(b, 'summary', '재수집 차단 ' + db().blocked.length + '건');
+      for (const k of db().blocked) btn(elm(b, 'section'), k + ' · 재수집 허용', () => edit(d => core.unblock(d, k)));
+    }
+
+    const m = elm(dlg, 'details'); elm(m, 'summary', '정리와 백업');
+    const tools = elm(m, 'section');
+    btn(tools, '내보내기', () => download('as-is-' + new Date().toISOString().slice(0, 10) + '.json', core.exportData(db())));
+    const file = elm(tools, 'input', '', { type: 'file', accept: '.json,application/json', hidden: true });
+    btn(tools, '가져오기', () => file.click());
+    file.onchange = async () => {
+      try {
+        check(); let data; try { data = JSON.parse(await file.files[0].text()); } catch { throw Error('JSON 파일을 읽지 못했어요'); }
+        const next = core.importData(db(), data, ctx().chat); delete next.undo; const n = next.report; await save(next);
+        toastr.success(n.added + '건 추가 · 이미 있거나 형식이 다른 ' + n.skipped + '건 제외', 'As Is');
+      } catch (e) { error(e); }
+    };
+    const lostFacts = db().facts.filter(f => !core.resolve(f, x.chat));
+    if (lostFacts.length) btn(tools, '근거가 사라진 ' + lostFacts.length + '건 삭제', () => confirm('재수집은 막지 않습니다. 삭제할까요?') && edit(d => { d.facts = d.facts.filter(f => core.resolve(f, ctx().chat)); }));
+    const twins = core.duplicates(db());
+    elm(m, 'small', twins.length ? '비슷한 기억' : '비슷한 기억이 없어요.');
+    for (const t of twins) {
+      const find = k => db().facts.find(f => f.key === k), row = elm(m, 'article');
+      for (const [keep, drop] of [[t.a, t.b], [t.b, t.a]]) { const d = elm(row, 'div'); btn(d, '이것만 남기기', () => edit(s => core.combine(s, keep, drop))); elm(d, 'span', ' ' + keep + ' · ' + find(keep).text); }
+    }
+  },
+  주입(p) {
+    elm(p, 'b', '지금 보낸다면 · ' + (last?.tokens || 0) + ' / ' + opts.budget + ' 토큰');
+    if (last?.missing.length) elm(dlg, 'small', '⚠ 예산에서 빠진 고정 기억: ' + last.missing.map(m => m.key).join(', ') + ' · 약 ' + last.missing.reduce((s, m) => s + m.tokens, 0) + ' 토큰이 더 필요해요');
+    if (notice) elm(dlg, 'small', '⚠ ' + notice);
+    if (opts.embed) elm(dlg, 'small', '미리보기는 이름 검색만 반영해요. 임베딩으로 찾은 기억은 아래 생성 기록에서 확인하세요.');
+    elm(dlg, 'pre', last?.prompt || '선택된 기억 없음'); elm(dlg, 'pre', last?.log.slice(0, 150).join('\n') || '');
+    records.forEach((r, i) => {
+      const d = elm(dlg, 'details'); elm(d, 'summary', (i ? '' : '최근 생성 · ') + r.time + ' · ' + r.tokens + ' 토큰 · ' + (!r.prompt ? '선택 없음' : r.sent === null ? '확장 등록까지만 확인' : r.sent ? '최종 프롬프트에 포함됨' : '최종 프롬프트에서 빠짐'));
+      elm(d, 'pre', r.prompt || '선택 없음'); elm(d, 'pre', r.log.slice(0, 150).join('\n'));
+    });
+    const u = ctx().chatMetadata.asIsLog?.usage || {}, box = elm(dlg, 'details'); elm(box, 'summary', '이 채팅의 추가 호출 비용 · 추정치');
+    for (const k of KINDS) if (u[k]) elm(box, 'div', k + ' · ' + u[k].calls + '회 · 입력 ' + u[k].input + (u[k].output ? ' · 출력 ' + u[k].output : '') + ' 토큰');
+    elm(box, 'small', '주입 토큰은 답변 요청에 매번 더해지며 위 합계와 별개입니다. 저장 크기 약 ' + Math.ceil(JSON.stringify(ctx().chatMetadata.asIs || {}).length / 1024) + 'KB');
+  },
+  검사(p) {
+    btn(p, '마지막 답변 검사', () => judge(false));
+    elm(dlg, 'small', opts.judge ? '답변마다 관련 제약이 있을 때만 검사합니다.' : '자동 검사는 꺼져 있어요. 설정에서 켤 수 있습니다.');
+    for (const k of checks) {
+      const a = elm(dlg, 'article'); if (k.conflicts.length && !k.closed) a.className = 'warn';
+      elm(a, 'b', '#' + k.at + ' · ' + k.state); elm(a, 'small', k.time);
+      for (const [items, t] of [[k.conflicts, '충돌'], [k.unsure, '보류']]) for (const x of items) {
+        elm(a, 'div', t + ' · ' + x.text + (x.reason ? '\n' + x.reason : '') + (x.quote ? '\n“' + x.quote + '”' : ''));
+      }
+      if (k.conflicts.length && !k.closed) {
+        elm(a, 'div'); btn(a, '이 답변 다시 생성', () => { dlg.close(); return regenerate(k); });
+        const f = db().facts.find(f => f.key === k.conflicts[0].key); if (f) btn(a, '설정을 고치기', () => editor(f));
+        btn(a, '그대로 두기', () => { k.closed = true; k.state += ' · 사용자가 수용'; delete log().flags[k.mark]; refresh(); render(); });
+      }
+    }
+  },
+  설정(p) {
+    const profiles = [['', '선택하세요'], ...(ctx().extensionSettings.connectionManager?.profiles || []).map(a => [a.id, a.name])];
+    const pick = (parent, label, k, list) => { const l = elm(parent, 'label', label); select(l, list, opts[k]).onchange = e => { opts[k] = e.target.value; saveOpts(); }; };
+    const rows = list => {
+      for (const [k, t, min, max, step] of list) {
+        const l = elm(elm(dlg, 'section'), 'label', t), a = elm(l, 'input', '', min !== undefined ? { type: 'number', min, max, step: step || 1, value: opts[k] } : { type: 'checkbox', checked: opts[k] });
+        a.onchange = () => {
+          opts[k] = min !== undefined ? Math.max(min, Math.min(max, step ? +a.value : Math.floor(+a.value))) || min : a.checked;
+          if (min !== undefined) a.value = opts[k];
+          if (k === 'embed' && opts.embed) { try { embedSource(ctx()); index(); } catch (e) { opts.embed = a.checked = false; error(e); } }
+          saveOpts(); refresh(); inject()?.catch(error);
+        };
+      }
+    };
+    pick(p, '수집용 연결 프로필', 'profile', profiles);
+    elm(dlg, 'small', '선택한 모델에 대상 원문과 관련된 기존 기억을 보냅니다. 자동 수집, Hide, 임베딩, 검사, 재생성은 기본으로 꺼져 있습니다.');
+    elm(dlg, 'b', '수집');
+    rows([['auto', '자동 수집'], ['skip', '시간 스킵이 보이면 바로 수집'], ['step', '한 번에 수집할 메시지', 1, 100], ['reply', '수집 응답 한도 토큰', 500, 16000], ['reference', '수집할 때 캐릭터 설명·페르소나 함께 전송']]);
+    elm(dlg, 'b', '주입');
+    rows([['budget', '주입 상한 토큰', 100, 8000], ['dedupe', '최근 메시지 3개에 있는 내용은 중복 주입하지 않기'], ['embed', '임베딩으로 표현이 다른 기억 찾기'], ['embedMin', '임베딩 유사도 기준', 0.05, 0.95, 0.05]]);
+    let src = ''; try { src = embedSource(ctx()).source; } catch (e) { src = e.message; }
+    elm(dlg, 'small', '임베딩은 벡터 저장소 확장에 지정한 소스를 씁니다 · 현재 ' + src + '. 기억 문장과 최근 장면을 그 소스로 보냅니다.');
+    if (opts.embed && id()) btn(elm(dlg, 'section'), '이 채팅의 임베딩 색인 다시 만들기', async () => { await dropIndex(ctx(), id()); const n = await syncIndex(ctx(), id(), db().facts, t => spend('임베딩', t).catch(() => {})); notice = ''; toastr.success(n + '건을 색인했어요', 'As Is'); });
+    elm(dlg, 'b', '충돌 검사');
+    rows([['judge', '답변을 받은 뒤 설정 충돌 검사'], ['regen', '충돌이면 한 번만 자동으로 다시 생성']]);
+    pick(elm(dlg,'section'),'검사 방식','judgeMode',[['profile','연결 프로필'],['jev','Jev · TypeSafe']]);
+    const jevBox=elm(dlg,'details');
+    elm(jevBox,'summary','Jev 설정 · '+(jev.hasKey()?'키 입력됨':'키 없음'));
+    elm(jevBox,'small','검사 시 실리태번 서버를 통해 TypeSafe에 직전 대화 최대 3개, 마지막 답변, 관련 설정을 보냅니다. 키는 새로고침하면 지워집니다. 연결 테스트는 ping만 보냅니다.');
+    const jr=elm(jevBox,'section');
+    const password=elm(jr,'input','',{type:'password',autocomplete:'off',placeholder:'Jev API 키'});
+    btn(jr,'키 적용',()=>{if(!password.value.trim())throw Error('키를 입력하세요');jev.setKey(password.value);password.value='';toastr.success('현재 페이지에 Jev 키 적용');render()});
+    btn(jr,'연결 테스트',async()=>{const score=await jev.ping(ctx());toastr.success('Jev 응답 확인 · '+score.toFixed(3))});
+    btn(jr,'키 지우기',()=>{jev.setKey('');password.value='';render()});
+    rows([['jevThreshold','Jev 충돌 기준',0.55,0.99,0.01]]);
+    pick(elm(dlg, 'section'), '검사용 연결 프로필', 'judgeProfile', [['', '수집용과 같게'], ...profiles.slice(1)]);
+    elm(dlg, 'b', 'Hide');
+    rows([['hide', '수집 후 이전 원문 Hide'], ['keep', '최근 유지 메시지', 1, 500], ['keepTokens', '최근 유지 토큰 · 0이면 개수만 적용', 0, 200000]]);
+    elm(dlg, 'small', 'Hide는 원문을 프롬프트에서만 제외합니다. 다른 확장의 자동 숨김과 함께 쓰지 마세요.');
+  },
+};
+function render() {
+  dlg.replaceChildren(); const nav = elm(dlg, 'section'); nav.className = 'nav';
+  elm(nav, 'b', 'As Is');
+  for (const t of Object.keys(views)) btn(nav, t, async () => { tab = t; if (t === '주입') await inject(); render(); }, tab === t);
+  btn(nav, '✕', () => dlg.close());
+  elm(dlg, 'small', busy ? busy + '…' : status || '현재 채팅 · 기억 ' + db().facts.length + '개');
+  views[tab](elm(dlg, 'section'));
+}
+dlg.onclose = () => { if (tab === '편집') tab = '기억'; };
+
+/* ───────── SillyTavern 이벤트 ───────── */
+
+const ev = c.eventTypes, on = (name, fn) => { if (name) c.eventSource.on(name, fn); };
+on(ev.CHAT_CHANGED, () => {
+  clearTimeout(timer); stop(); dlg.close(); records = []; checks = []; retried = ''; query = ''; last = null; status = ''; notice = ''; shown = 60;
+  put('as_is', ''); put('as_is_fix', '');
+  refresh(); if (id()) { inject()?.catch(error); index(); }
+});
+on(ev.GENERATION_AFTER_COMMANDS, (type, _o, dry) => prepare(type, !!dry));
+on(ev.MESSAGE_SENT, () => prepare('sent'));
+on(ev.CHAT_COMPLETION_PROMPT_READY, d => trace(Array.isArray(d?.chat) && flatten(d.chat), d?.dryRun));
+on(ev.GENERATE_AFTER_COMBINE_PROMPTS, d => trace(typeof d?.prompt === 'string' && d.prompt, d?.dryRun));
+for (const name of [ev.MESSAGE_EDITED, ev.MESSAGE_DELETED, ev.MESSAGE_SWIPED]) on(name, () => { if (!ctx().isGenerating?.()) { refresh(); inject()?.catch(error); } });
+on(ev.GENERATION_STOPPED, () => put('as_is_fix', ''));
+on(ev.MESSAGE_RECEIVED, (_i, type) => {
+  put('as_is_fix', '');
+  clearTimeout(timer);
+  const key = id(), real = !['first_message', 'impersonate', 'quiet', 'extension', 'command'].includes(type);
+  timer = setTimeout(async () => {
+    refresh(); if (!await idle(120000) || id() !== key) return;
+    if (real && opts.judge) await judge().catch(error);
+    if (!opts.auto || !opts.profile || busy || writing || id() !== key) return;
+    // 마지막 답변은 스와이프로 버려질 수 있으므로 다음 차례에 수집한다.
+    const x = ctx(), wait = pending().filter(i => i < x.chat.length - 1 || x.chat[i].is_user), recent = wait.slice(-opts.step);
+    const jumped = opts.skip && recent.some(i => core.isJump(x.chat[i]));
+    if (jumped || wait.length >= opts.step) collect(jumped ? recent : wait.slice(0, opts.step), true).catch(error);
+  }, 1300);
+});
+refresh(); if (id()) { inject()?.catch(error); index(); }

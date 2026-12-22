@@ -1,0 +1,30 @@
+#asis{width:min(94vw,590px);max-height:84dvh;background:var(--SmartThemeBlurTintColor,#24242a);backdrop-filter:blur(30px);color:var(--SmartThemeBodyColor,#eee);border:1px solid #8886;border-radius:18px;padding:16px;text-align:left;overflow:auto;margin:auto}
+#asis::backdrop{background:#0007}
+#asis section,#asis article{display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #8884}
+#asis button,#asis-open,#asis-badge{border:1px solid #9996;border-radius:9px;padding:6px 9px;background:#8882;color:inherit;cursor:pointer;font:inherit}
+#asis button.on,#asis-badge{background:#69b59b30;border-color:#69b59b}
+#asis-badge{font-size:11px;white-space:nowrap;align-self:center;padding:5px}
+#asis input:not([type=checkbox]),#asis textarea,#asis select{color:inherit;background:#8882;border:1px solid #8886;border-radius:7px;padding:6px;max-width:100%}
+#asis input[type=number]{width:76px}
+#asis textarea,#asis article div,#asis pre{width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+#asis small{opacity:.8}#asis label{display:flex;gap:5px;align-items:center}
+#asis [hidden]{display:none!important}
+#asis article{margin:9px 0;padding:12px;border:1px solid #8884;border-radius:12px;background:#8881}
+#asis article button{font-size:13px}
+#asis details{width:100%}
+#asis summary{cursor:pointer;font-size:13px;opacity:.85}
+#asis input[type=search]{width:100%}
+#asis section:first-child{gap:4px}
+#asis section:first-child button{padding:6px;font-size:13px}
+#asis select option{color:#202428;background:#fff}
+
+#asis .nav{position:sticky;top:-16px;margin-top:-16px;padding-top:16px;background:var(--SmartThemeBlurTintColor,#24242a);z-index:1}
+#asis .field{flex:1 1 100%;flex-direction:column;align-items:stretch;font-size:13px}
+#asis article.warn{border-color:#d9a441}
+#asis article b{overflow-wrap:anywhere}
+#asis article>small,#asis details>small,#asis>small{display:block;width:100%}
+#asis>b{display:block;margin-top:14px}
+#asis details{margin:9px 0}
+#asis .list{width:100%}
+#asis-menu{border:0;background:none;text-align:left}
+@media(max-width:600px){#asis button{min-height:38px}}
