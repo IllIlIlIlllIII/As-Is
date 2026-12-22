@@ -8,6 +8,7 @@ class Element {
   all() { return this.children.flatMap(e => [e, ...e.all()]); }
   querySelectorAll(tag) { return this.all().filter(e => e.tag === tag); }
 }
+const storage=new Map();globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
 const root = new Element(), handlers = {}, errors = [], warnings = [];
 let badge; root.append = e => { if (e.tag === 'button' && !badge) badge = e; return Element.prototype.append.call(root, e); };
 globalThis.document = { body: root, createElement: tag => Object.assign(new Element(), { tag }), querySelector: s => s === '#send_textarea' ? { value: '' } : root };
@@ -92,7 +93,7 @@ console.log('검사·자동 수집 OK');
 Object.assign(opts,{judgeMode:'jev',regen:false,auto:false});
 await click('설정');
 const secret=dlg.querySelectorAll('input').find(e=>e.type==='password');
-secret.value='dummy-jev-token';await click('키 적용');
+secret.value='dummy-jev-token';await click('키 저장');
 let requests=0;
 globalThis.fetch=async(url,options)=>{
  assert.equal(url,'/api/backends/chat-completions/generate');
@@ -116,7 +117,18 @@ const find=popup.querySelectorAll('input')[0];find.value='nano';find.oninput();
 assert.equal(popup.querySelectorAll('button').length,2);
 await click('Jev · NanoGPT');assert.equal(opts.judgeMode,'nano');
 assert.ok(dlg.querySelectorAll('input').some(e=>e.placeholder==='NanoGPT API 키'));
-console.log('Picker OK');
+const nanoInput=dlg.querySelectorAll('input').find(e=>e.type==='password');
+nanoInput.value='nano-testing';nanoInput.oninput();
+await click('연결 테스트');
+assert.ok([...storage.values()].includes('nano-testing'));
+assert.match(nanoInput.placeholder,/ting$/);
+globalThis.fetch=async()=>({ok:false,status:401});
+nanoInput.value='wrong';nanoInput.oninput();await click('연결 테스트');
+assert.equal(nanoInput.value,'wrong');assert.ok([...storage.values()].includes('nano-testing'));
+const reload=await import('./jev.js?simulate-reload');
+reload.configure(opts.keySpace);assert.ok(reload.hasKey('nano'));assert.ok(!reload.hasKey('jev'));
+await click('키 지우기');assert.ok(!reload.hasKey('nano'));
+console.log('Picker + save + reload + failed replacement + delete OK');
 ctx.characters=[{avatar:'Emily.png'}];ctx.characterId=0;
 opts.auto=false;opts.embed=false;
 const old=JSON.stringify(ctx.chat),size=ctx.chatMetadata.asIs.facts.length;

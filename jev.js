@@ -1,15 +1,28 @@
 // TypeSafe System One via SillyTavern's custom chat completion transport.
-// Keep the credential in this page's memory only.
-const tokens = new Map();
-export function setKey(value, provider='jev') {
-  const key=String(value||'').trim();
-  if(key) tokens.set(provider,key); else tokens.delete(provider);
+// Only the namespace is synced with ST. Credentials stay in this browser.
+let scope='';
+const tokens=new Map();
+export function configure(id){scope=id;tokens.clear()}
+const path=p=>'as-is.jev.'+scope+'.'+p;
+function read(p){
+ if(!scope)return tokens.get(p)||'';
+ try{return localStorage.getItem(path(p))||''}catch{return ''}
 }
-export function hasKey(provider='jev') { return tokens.has(provider); }
+export function setKey(value,provider='jev'){
+ const key=String(value||'').trim();
+ if(!scope){tokens.set(provider,key);return}
+ try{
+   if(key)localStorage.setItem(path(provider),key);
+   else localStorage.removeItem(path(provider));
+   if(read(provider)!==key)throw Error();
+ }catch{throw Error('브라우저 저장 실패 · 사이트 데이터 허용 여부를 확인하세요.')}
+}
+export function hasKey(provider='jev'){return !!read(provider)}
+export function hint(p){const k=read(p);return k?'••••••••'+(k.length>8?k.slice(-4):''):''}
 const strip = ('messages prompt stream temperature max_tokens max_completion_tokens presence_penalty frequency_penalty top_p top_k stop logit_bias seed n logprobs top_logprobs tools tool_choice response_format reasoning_effort verbosity').split(' ');
 
-async function request(ctx, state, questions, meter, provider="jev") {
-  const token=tokens.get(provider), nano=provider==="nano";
+async function request(ctx, state, questions, meter, provider="jev", trial) {
+  const token=trial||read(provider), nano=provider==="nano";
   if (!token) throw Error('설정에서 Jev 키를 먼저 입력하세요');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
@@ -40,8 +53,8 @@ async function request(ctx, state, questions, meter, provider="jev") {
     throw Error('Jev 연결 또는 응답 오류');
   } finally { clearTimeout(timer); }
 }
-export async function ping(ctx,provider='jev') {
-  const [score]=await request(ctx,'ping',{ping:{type:'noul',instructions:'Is the entire state exactly the word ping?'}},null,provider);
+export async function ping(ctx,provider='jev',trial) {
+  const [score]=await request(ctx,'ping',{ping:{type:'noul',instructions:'Is the entire state exactly the word ping?'}},null,provider,trial);
   return score;
 }
 export async function evaluate(ctx, candidates, before, reply, threshold, meter, provider="jev") {

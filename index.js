@@ -1,8 +1,8 @@
-import * as charm from './charm.js?v=063';
-import * as jev from './jev.js?v=063';
-import * as core from './core.js?v=063';
-import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=063';
-import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=063';
+import * as charm from './charm.js?v=064';
+import * as jev from './jev.js?v=064';
+import * as core from './core.js?v=064';
+import { COLLECT, CARD, JUDGE, retryHint } from './prompts.js?v=064';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=064';
 
 const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
 const ctx = () => SillyTavern.getContext(), c = ctx();
@@ -13,6 +13,12 @@ const DEFAULTS = {
 const opts = c.extensionSettings.asIs ??= {};
 for (const [k, v] of Object.entries(DEFAULTS)) opts[k] ??= v;
 
+if(!opts.keySpace){
+ opts.keySpace=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+ c.saveSettingsDebounced();
+}
+jev.configure(opts.keySpace);
+const drafts=new Map();
 const db = () => ctx().chatMetadata.asIs ?? fresh();
 const id = () => ctx().getCurrentChatId();
 const $ = s => document.querySelector(s);
@@ -610,10 +616,16 @@ const views = {
   },
   설정(p) {
     const profiles = [['', '선택하세요'], ...(ctx().extensionSettings.connectionManager?.profiles || []).map(a => [a.id, a.name])];
+    let panel=p;
+    const card=title=>{
+      panel=elm(dlg,'article','',{className:'as-panel'});
+      elm(panel,'strong',title);
+    };
+    p.hidden=true;
     const pick = (parent, label, k, list) => { const l = elm(parent, 'label', label,{className:'field'}); select(l, list, opts[k]).onchange = e => { opts[k] = e.target.value; saveOpts(); if(k==='judgeMode')render(); }; };
     const rows = list => {
       for (const [k, t, min, max, step] of list) {
-        const l = elm(elm(dlg, 'section'), 'label', t), a = elm(l, 'input', '', min !== undefined ? { type: 'number', min, max, step: step || 1, value: opts[k] } : { type: 'checkbox', checked: opts[k] });
+        const l = elm(elm(panel, 'section'), 'label', t), a = elm(l, 'input', '', min !== undefined ? { type: 'number', min, max, step: step || 1, value: opts[k] } : { type: 'checkbox', checked: opts[k] });
         a.onchange = () => {
           opts[k] = min !== undefined ? Math.max(min, Math.min(max, step ? +a.value : Math.floor(+a.value))) || min : a.checked;
           if (min !== undefined) a.value = opts[k];
@@ -622,33 +634,67 @@ const views = {
         };
       }
     };
-    pick(p, '수집용 연결 프로필', 'profile', profiles);
-    elm(dlg, 'small', '선택한 모델에 대상 원문과 관련된 기존 기억을 보냅니다. 자동 수집, Hide, 임베딩, 검사, 재생성은 기본으로 꺼져 있습니다.');
-    elm(dlg, 'b', '수집');
+    card('충돌 검사');
+    pick(elm(panel,'section'),'검사 방식','judgeMode',[['profile','연결 프로필'],['jev','Jev · TypeSafe'],['nano','Jev · NanoGPT']]);
+    if(opts.judgeMode==='profile'){
+      pick(elm(panel,'section'),'검사용 연결 프로필','judgeProfile',[['','수집용과 같게'],...profiles.slice(1)]);
+    }else{
+      const provider=opts.judgeMode,brand=provider==='nano'?'NanoGPT':'TypeSafe';
+      const box=elm(panel,'aside','',{className:'as-key'});
+      const title=elm(box,'strong');
+      const password=elm(box,'input','',{type:'password',autocomplete:'off',spellcheck:false,value:drafts.get(provider)||''});
+      password.setAttribute('aria-label',brand+' API 키');
+      const actions=elm(box,'section'), note=elm(box,'small');
+      note.setAttribute('role','status');
+      function display(msg=''){
+        const hint=jev.hint(provider);
+        title.textContent=brand+' API 키'+(hint?'  ·  저장됨 '+hint:'  ·  미저장');
+        password.placeholder=hint||brand+' API 키';
+        note.textContent=msg||(password.value?'입력 중 · 아직 저장하지 않았어요':'이 브라우저에 저장합니다.');
+      }
+      password.oninput=()=>{drafts.set(provider,password.value);display()};
+      function persistKey(k,msg){
+        jev.setKey(k,provider);drafts.delete(provider);password.value='';display(msg);
+      }
+      const saveButton=btn(actions,'키 저장',()=>{
+        const k=password.value.trim();
+        if(!k){display(jev.hasKey(provider)?'이미 저장된 키입니다.':'키를 입력하세요.');return}
+        persistKey(k,'저장 완료 · 새로고침 후에도 유지됩니다.');
+      });
+      const testButton=btn(actions,'연결 테스트',async()=>{
+        const trial=password.value.trim();
+        if(!trial&&!jev.hasKey(provider)){display('키를 입력하세요.');return}
+        const initial=jev.hint(provider);
+        password.disabled=saveButton.disabled=testButton.disabled=remove.disabled=true;
+        display('연결 확인 중…');
+        try{
+          const score=await jev.ping(ctx(),provider,trial);
+          if(!box.isConnected && box.isConnected!==undefined)return;
+          if(initial!==jev.hint(provider)){display('저장된 키가 바뀌었어요. 다시 테스트하세요.');return}
+          if(trial)persistKey(trial,'연결 성공 · 키 저장 완료');
+          else display('연결 성공 · '+score.toFixed(3));
+        }catch(e){display(e.message+' · 기존 키와 입력값을 유지했어요.')}
+        finally{password.disabled=saveButton.disabled=testButton.disabled=remove.disabled=false}
+      });
+      const remove=btn(actions,'키 지우기',()=>{if(confirm(brand+' 저장 키를 삭제할까요?'))persistKey('','삭제 완료')});
+      display();
+      elm(box,'small','검사 시 실리태번 서버를 거쳐 '+brand+'에 최근 대화와 관련 기억을 보냅니다.');
+      rows([['jevThreshold','충돌 판정 기준',0.55,0.99,0.01]]);
+    }
+    rows([['judge','답변 자동 검사'],['regen','충돌 시 한 번만 다시 생성']]);
+    card('기억 수집');
+    pick(elm(panel,'section'), '수집용 연결 프로필', 'profile', profiles);
+    elm(panel, 'small', '선택한 모델에 수집할 원문과 관련 기억을 보냅니다.');
+
     rows([['auto', '자동 수집'], ['skip', '시간 스킵이 보이면 바로 수집'], ['step', '한 번에 수집할 메시지', 1, 100], ['reply', '수집 응답 한도 토큰', 500, 16000], ['reference', '수집할 때 캐릭터 설명·페르소나 함께 전송']]);
-    elm(dlg, 'b', '주입');
+    card('기억 주입');
     rows([['budget', '주입 상한 토큰', 100, 8000], ['dedupe', '최근 메시지 3개에 있는 내용은 중복 주입하지 않기'], ['embed', '임베딩으로 표현이 다른 기억 찾기'], ['embedMin', '임베딩 유사도 기준', 0.05, 0.95, 0.05]]);
     let src = ''; try { src = embedSource(ctx()).source; } catch (e) { src = e.message; }
-    elm(dlg, 'small', '임베딩은 벡터 저장소 확장에 지정한 소스를 씁니다 · 현재 ' + src + '. 기억 문장과 최근 장면을 그 소스로 보냅니다.');
-    if (opts.embed && id()) btn(elm(dlg, 'section'), '이 채팅의 임베딩 색인 다시 만들기', async () => { await dropIndex(ctx(), id()); const n = await syncIndex(ctx(), id(), db().facts, t => spend('임베딩', t).catch(() => {})); notice = ''; toastr.success(n + '건을 색인했어요', 'As Is'); });
-    elm(dlg, 'b', '충돌 검사');
-    rows([['judge', '답변을 받은 뒤 설정 충돌 검사'], ['regen', '충돌이면 한 번만 자동으로 다시 생성']]);
-    pick(elm(dlg,'section'),'검사 방식','judgeMode',[['profile','연결 프로필'],['jev','Jev · TypeSafe'],['nano','Jev · NanoGPT']]);
-    const provider=opts.judgeMode==='nano'?'nano':'jev', brand=provider==='nano'?'NanoGPT':'TypeSafe';
-    const jevBox=elm(dlg,'details');
-    jevBox.open=opts.judgeMode!=='profile';
-    elm(jevBox,'summary',brand+' Jev 설정 · '+(jev.hasKey(provider)?'키 입력됨':'키 없음'));
-    elm(jevBox,'small','검사 시 실리태번 서버를 통해 '+brand+'에 직전 대화 최대 3개, 마지막 답변, 관련 설정을 보냅니다. 키는 새로고침하면 지워집니다. 연결 테스트는 ping만 보냅니다.');
-    const jr=elm(jevBox,'section');
-    const password=elm(jr,'input','',{type:'password',autocomplete:'off',placeholder:brand+' API 키'});
-    btn(jr,'키 적용',()=>{if(!password.value.trim())throw Error('키를 입력하세요');jev.setKey(password.value,provider);password.value='';toastr.success('현재 페이지에 Jev 키 적용');render()});
-    btn(jr,'연결 테스트',async()=>{const score=await jev.ping(ctx(),provider);toastr.success(brand+' Jev 응답 확인 · '+score.toFixed(3))});
-    btn(jr,'키 지우기',()=>{jev.setKey('',provider);password.value='';render()});
-    rows([['jevThreshold','Jev 충돌 기준',0.55,0.99,0.01]]);
-    pick(elm(dlg, 'section'), '검사용 연결 프로필', 'judgeProfile', [['', '수집용과 같게'], ...profiles.slice(1)]);
-    elm(dlg, 'b', 'Hide');
+    elm(panel, 'small', '임베딩은 벡터 저장소 확장에 지정한 소스를 씁니다 · 현재 ' + src + '. 기억 문장과 최근 장면을 그 소스로 보냅니다.');
+    if (opts.embed && id()) btn(elm(panel, 'section'), '이 채팅의 임베딩 색인 다시 만들기', async () => { await dropIndex(ctx(), id()); const n = await syncIndex(ctx(), id(), db().facts, t => spend('임베딩', t).catch(() => {})); notice = ''; toastr.success(n + '건을 색인했어요', 'As Is'); });
+    card('원문 숨김');
     rows([['hide', '수집 후 이전 원문 Hide'], ['keep', '최근 유지 메시지', 1, 500], ['keepTokens', '최근 유지 토큰 · 0이면 개수만 적용', 0, 200000]]);
-    elm(dlg, 'small', 'Hide는 원문을 프롬프트에서만 제외합니다. 다른 확장의 자동 숨김과 함께 쓰지 마세요.');
+    elm(panel, 'small', 'Hide는 원문을 프롬프트에서만 제외합니다. 다른 확장의 자동 숨김과 함께 쓰지 마세요.');
   },
 };
 function render() {
@@ -656,7 +702,7 @@ function render() {
   elm(nav, 'b', 'As Is');
   for (const t of Object.keys(views)) btn(nav, t, async () => { tab = t; if (t === '주입') await inject(); render(); }, tab === t);
   btn(nav, '✕', () => dlg.close());
-  elm(dlg, 'small', busy ? busy + '…' : status || '현재 채팅 · 기억 ' + db().facts.length + '개');
+  if(tab!=='설정')elm(dlg, 'small', busy ? busy + '…' : status || '현재 채팅 · 기억 ' + db().facts.length + '개');
   views[tab](elm(dlg, 'section'));
 }
 dlg.onclose = () => { migration?.close(); picker?.close(); if (tab === '편집') tab = '기억'; };

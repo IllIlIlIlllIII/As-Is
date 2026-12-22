@@ -1,4 +1,4 @@
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=063';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=064';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];

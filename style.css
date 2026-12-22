@@ -81,3 +81,32 @@
 #asis-transfer input[type=checkbox]{appearance:auto!important;accent-color:#007566;width:21px;height:21px;flex:none}
 #asis-transfer button,#asis-transfer input[type=search]{background:#edf5f4!important;color:#123c36!important;border:1px solid #cfdfdc;border-radius:10px;min-height:40px;padding:7px 10px;font-size:15px!important;cursor:pointer}
 #asis-transfer footer button{background:#00695d!important;color:white!important}
+
+/* 0.6.4 · mobile settings */
+#asis{background:var(--wash)!important;padding:14px;scroll-padding-top:100px}
+#asis .nav{background:var(--wash)!important;top:-14px;margin-top:-14px;border:0;padding:10px 0 8px;row-gap:7px}
+#asis .nav b{letter-spacing:-.7px;font-weight:750;font-size:22px}
+#asis .nav button{border-radius:12px;color:var(--muted)!important;font-weight:600}
+#asis .nav button.on,#asis .as-key section button:first-child{background:var(--accent)!important;color:var(--paper)!important}
+#asis article{background:var(--paper)!important;border-radius:17px;border:1px solid var(--line);box-shadow:0 3px 8px #112e3005}
+#asis .as-panel{display:block;padding:16px;margin:6px 0 16px}
+#asis .as-panel>strong{display:block;font-size:18px;font-weight:750;letter-spacing:-.4px;margin-bottom:5px}
+#asis .as-panel>section{margin:0;padding:12px 0;border:none}
+#asis .as-panel>section+section{border-top:1px solid var(--line)}
+#asis .as-panel>section:last-child{padding-bottom:2px}
+#asis .as-panel .field{font-weight:550;color:var(--muted)!important;font-size:14px!important;gap:5px}
+#asis .as-panel .as-choice,#asis .as-panel input[type=number]{border:0!important;font-weight:600}
+#asis .as-panel input[type=number]{width:85px;text-align:center;flex:none}
+#asis .as-panel input[type=checkbox]{appearance:none!important;-webkit-appearance:none!important;display:block!important;position:relative!important;width:44px!important;height:26px!important;background:#a4b2b6!important;border:none!important;border-radius:20px!important;margin:0!important;padding:0!important;cursor:pointer}
+#asis .as-panel input[type=checkbox]:checked{background:var(--accent)!important}
+#asis .as-panel input[type=checkbox]::after{content:""!important;position:absolute!important;inset:3px auto auto 3px!important;border:0!important;background:var(--paper)!important;width:20px!important;height:20px!important;border-radius:50%!important;transition:transform .15s;transform:none!important}
+#asis .as-panel input[type=checkbox]:checked::after{transform:translateX(18px)!important}
+#asis .as-panel input[type=checkbox]::before{display:none!important}
+#asis .as-key{display:grid;gap:9px;padding:13px;border-radius:14px;background:var(--wash);margin:0 0 7px}
+#asis .as-key strong{font-size:14px;color:var(--accent);overflow-wrap:anywhere}
+#asis .as-key input[type=password]{width:100%;background:var(--paper)!important}
+#asis .as-key input::placeholder{color:var(--muted)!important;opacity:1}
+#asis .as-key section{border:0;padding:0;display:flex;gap:5px}
+#asis .as-key section button{flex:auto;padding:7px 4px!important;border:1px solid var(--line);background:var(--paper);font-size:14px!important;min-height:42px}
+#asis .as-key section button:last-child{background:transparent;border:0}
+#asis .as-key small[role=status]{color:var(--accent)!important;font-weight:600}
