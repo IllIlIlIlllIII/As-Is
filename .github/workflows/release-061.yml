@@ -1,0 +1,22 @@
+name: Release As Is 0.6.1
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-061.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.event.before == '3a5218e4c4d26d1256f5cc5608d00a369dc38054'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3a5218e4c4d26d1256f5cc5608d00a369dc38054
+          persist-credentials: false
+      - name: Package and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git archive --format=zip --prefix=As-Is/ -o As-Is-0.6.1.zip HEAD
+          gh release create v0.6.1 As-Is-0.6.1.zip --target 3a5218e4c4d26d1256f5cc5608d00a369dc38054 --title 'As Is v0.6.1' --notes '시간 스킵 오인식 개선, 인물 호칭 연결, 도착지 중심 기억 선택, 선택형 Jev 충돌 검사 추가. 실리태번 확장 설치 주소 https://github.com/IllIlIlIlllIII/As-Is'
