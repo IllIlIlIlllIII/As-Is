@@ -1,6 +1,6 @@
-import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=076';
-import { canonical, closed, phases, tracked } from './lifecycle.js?v=076';
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=076';
+import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=077';
+import { canonical, closed, phases, tracked } from './lifecycle.js?v=077';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=077';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];
@@ -336,7 +336,7 @@ export function merge(db, chat, ids, raw, range = false, flags = {}, review = fa
   if(!review) for (const i of ids) {
     next.done[i] = stamp(chat[i]);
     // 빈 결과·형식 오류·보류가 있는 구간은 원문을 남긴다.
-    if (!range && report.covered && !report.bad && !visible.has(i)) next.eligible[i] = next.done[i]; else delete next.eligible[i];
+    if (report.covered && !report.bad && !visible.has(i)) next.eligible[i] = next.done[i]; else delete next.eligible[i];
   }
   next.history=[{at:Date.now(),review,start:ids[0],end:ids.at(-1),...report},...(next.history||[])].slice(0,30);
   refreshStale(next, chat);
@@ -376,13 +376,27 @@ export function mergeCard(db, raw, mark) {
 
 /* ───────── 숨김 ───────── */
 
-export function hide(db, chat, keep, batch) {
-  chat.slice(0, -keep).forEach((m, i) => {
-    if (m.is_system || !m.mes || m.extra?.asIsKeep) return;
-    // As Is가 숨긴 원문을 사용자가 직접 다시 켰다면 그 선택을 존중한다.
-    if (m.extra?.asIsHidden) { delete m.extra.asIsHidden; m.extra.asIsKeep = true; return; }
-    if (db.eligible?.[i] === stamp(m) && db.done[i] === db.eligible[i]) { (m.extra ??= {}).asIsHidden = batch; m.is_system = true; }
-  });
+export function hidePlan(db,chat,keep,manual=false){
+ const ids=[],reopened=[],held=new Set((db.held||[]).map(h=>h.entry.proof));
+ let excluded=0;
+ for(let i=0;i<chat.length-Math.max(1,keep);i++){
+  const m=chat[i];
+  if(m.is_system||!m.mes||m.extra?.asIsKeep)continue;
+  if(m.extra?.asIsHidden){reopened.push(i);continue;}
+  const mark=stamp(m);
+  if(db.done[i]!==mark||held.has(mark)){excluded++;continue;}
+  if(db.eligible?.[i]!==mark){
+   // 이전 버전에서 적격 표시가 빠진 원문은 명시적인 수동 확인 후에만 복구한다.
+   if(!manual||!db.facts.some(f=>f.source===i&&f.proof===mark)){excluded++;continue;}
+  }
+  ids.push(i);
+ }
+ return {ids,reopened,excluded};
+}
+export function hide(db,chat,keep,batch,manual=false){
+ const plan=hidePlan(db,chat,keep,manual);
+ for(const i of plan.reopened){delete chat[i].extra.asIsHidden;chat[i].extra.asIsKeep=true;}
+ for(const i of plan.ids){const m=chat[i];(m.extra??={}).asIsHidden=batch;m.is_system=true;}
 }
 export function restore(chat, batch) {
   for (const m of chat) if (m.extra?.asIsHidden && (!batch || m.extra.asIsHidden === batch)) {

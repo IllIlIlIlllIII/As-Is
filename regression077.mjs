@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {merge,hide,hidePlan,restore,fresh} from './core.js';
+const chat=['A','B','C'].map(mes=>({mes}));
+const reply=changes=>JSON.stringify({complete:true,changes});
+let d=merge(fresh(),chat,[0,1],reply([{key:'집',text:'서울',type:'장소',links:[],source:0}]),true);
+assert.deepEqual(hidePlan(d,chat,20).ids,[]);
+d=merge(d,chat,[2],reply([]));
+assert.deepEqual(hidePlan(d,chat,1).ids,[0,1]);
+d.eligible={};
+assert.deepEqual(hidePlan(d,chat,1,true).ids,[0]);
+hide(d,chat,1,'test',true);
+assert.equal(chat[0].is_system,true);
+restore(chat,null);
+assert.equal(chat[0].is_system,false);
+chat[0].mes='edited';
+assert.deepEqual(hidePlan(d,chat,1,true).ids,[]);
+console.log('재수집, 유지, 기존 수집분 Hide OK');

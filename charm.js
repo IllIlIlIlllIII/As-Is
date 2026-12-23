@@ -1,5 +1,5 @@
 // Read-only CHARM migration. No imports from the other extension.
-import {slot,hashText} from './core.js?v=076';
+import {slot,hashText} from './core.js?v=077';
 const list=x=>Array.isArray(x)?x:[];
 const str=x=>typeof x==='string'?x.trim():'';
 const norm=x=>str(x).toLowerCase().replace(/\s+/g,'');

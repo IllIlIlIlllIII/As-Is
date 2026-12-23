@@ -1,11 +1,11 @@
-import {context,latest,instructions} from './scene.js?v=076';
-import * as sheet from './sheet.js?v=076';
-import * as charm from './charm.js?v=076';
-import {closed,tracked,phases,rename,naming,rules} from './lifecycle.js?v=076';
-import * as jev from './jev.js?v=076';
-import * as core from './core.js?v=076';
-import { COLLECT as BASE, CARD as CARD_BASE, JUDGE, retryHint } from './prompts.js?v=076';
-import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=076';
+import {context,latest,instructions} from './scene.js?v=077';
+import * as sheet from './sheet.js?v=077';
+import * as charm from './charm.js?v=077';
+import {closed,tracked,phases,rename,naming,rules} from './lifecycle.js?v=077';
+import * as jev from './jev.js?v=077';
+import * as core from './core.js?v=077';
+import { COLLECT as BASE, CARD as CARD_BASE, JUDGE, retryHint } from './prompts.js?v=077';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=077';
 
 const COLLECT=[BASE,naming,rules,instructions].join('\n'),CARD=CARD_BASE+'\n'+naming;
 const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
@@ -312,6 +312,25 @@ function requestFor(ids, state = db()) {
   }
   return input;
 }
+async function applyHide(next,batch,manual=false){
+ const x=ctx(),chat=x.chat,key=id(),len=chat.length,was=x.chatMetadata.asIs;
+ const keep=await core.keepCount(chat,opts.keep,opts.keepTokens,t=>x.getTokenCountAsync(t));
+ if(id()!==key||ctx().chatMetadata.asIs!==was||ctx().chat!==chat||chat.length!==len)throw Error('채팅 변경으로 Hide 중지');
+ if(manual && writing)throw Error("저장 중");
+ const plan=core.hidePlan(next,chat,keep,manual);
+ const summary='최근 '+keep+'개 유지 · 제외 '+plan.excluded+'개';
+ if(!plan.ids.length)return 'Hide 0개 · '+summary;
+ if(manual&&!confirm('수집 완료 원문 '+plan.ids.length+'개를 프롬프트에서 제외할까요? '+summary+'\n기존 재수집분 중 저장된 기억의 근거 원문도 포함합니다. 원문은 삭제되지 않습니다.'))return 'Hide 취소';
+ if(!await save(next,list=>core.hide(next,list,keep,batch,manual)))throw Error('채팅이 변경됐어요');
+ return 'Hide '+plan.ids.length+'개 · '+summary;
+}
+async function hideCollected(){
+ check();
+ const next=core.reindex(structuredClone(db()),ctx().chat);
+ busy='수집분 Hide';
+ try{status=await applyHide(next,'manual-'+Date.now(),true);toastr.info(status,'As Is');}
+ finally{busy='';refresh();}
+}
 async function collect(range, quiet = false) {
   check();
   if (needProfile()) return false;
@@ -328,12 +347,9 @@ async function collect(range, quiet = false) {
     delete next.collectionPaused;
     next.undo = { prev, batch };
     if (!await save(next)) return false;
-    if (opts.hide && !manual && ids.some(i => next.eligible[i])) {
-      const keep = await core.keepCount(x.chat, opts.keep, opts.keepTokens, t => x.getTokenCountAsync(t));
-      if (id() !== key || ctx().chatMetadata.asIs !== next) return false;
-      await save(next, chat => core.hide(next, chat, keep, batch));
-    }
+    const hideStatus=opts.hide?await applyHide(next,batch):'Hide 꺼짐';
     status = '#' + ids[0] + '–' + ids.at(-1) + ' 완료 · 반영 ' + r.applied + (r.held ? ' · 확인 필요 ' + r.held : '') + (r.bad ? ' · 형식 오류 ' + r.bad : '');
+    status+=' · '+hideStatus;
     if (!quiet) toastr.success(status, 'As Is');
     return true;
   } catch (e) {
@@ -788,8 +804,10 @@ const views = {
         refresh();toastr.success(status);
       });
       btn(p,'기존 일정·부재 재판정',reviewAll);
+      btn(p,'기존 수집분 Hide',hideCollected);
       btn(p, 'As Is 숨김 전체 복원', async () => { check(); await save({ ...db(), eligible: {} }, chat => core.restore(chat, null)); toastr.info('숨긴 원문을 모두 복원했어요'); });
     }
+    elm(dlg,'div','수집 후 Hide '+(opts.hide?'켜짐':'꺼짐')+' · 최근 '+opts.keep+'개 유지'+(opts.keepTokens?' · 최소 '+opts.keepTokens+'토큰':'')+' · 현재 As Is 숨김 '+x.chat.filter(m=>m.is_system&&m.extra?.asIsHidden).length+'개');
     const info = elm(dlg, 'small', '미수집 ' + wait.length + '개 · 보낼 모델: ' + (profile?.name || '선택 안 함'));
     if (ids.length && x.chat.length) x.getTokenCountAsync(COLLECT + JSON.stringify(requestFor(ids))).then(n => { info.textContent += ' · 다음 전송 #' + ids[0] + '–' + ids.at(-1) + ', 약 ' + n + ' 토큰'; }).catch(() => {});
     if (db().card) cards().then(i => { if (cardMark(i) !== db().card) elm(info, 'div', '카드나 페르소나가 분석 이후 바뀌었어요. 다시 분석하세요.'); }).catch(() => {});
