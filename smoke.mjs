@@ -186,4 +186,22 @@ assert.equal(cleared.facts.length,2);assert.equal(cleared.worldName,'A');assert.
 assert.deepEqual(cleared.done,{});assert.equal(cleared.collectionPaused,true);assert.deepEqual(ctx.chat.map(m=>m.is_system),[false,true]);
 assert.equal(mem.clearCollection(cleared,true).facts.length,0);
 console.log('수집 전체 삭제·확인 취소·원문 복원 OK');
+
+// 기존 0.6.1 일정 재판정 → 취소, 원문 노출과 수집 범위 유지
+globalThis.fetch=nativeFetch;
+chatId++;ctx.chatMetadata={};ctx.chat=[{mes:'카르멘은 내일 면접이 있다',name:'나'},{mes:'카르멘이 면접 결과를 기다렸다',name:'나'}];
+Object.assign(ctx.extensionSettings.asIs,{profile:'test',embed:false,auto:false,judge:false,step:20});
+server=async()=>({ok:true,status:200});
+const item070={key:'카르멘 면접',text:'내일 면접 예정',who:'카르멘',role:'기타',type:'일정',links:['면접'],source:0};
+ctx.chatMetadata.asIs={facts:[item070],blocked:[],done:{}};
+handlers.CHAT_CHANGED();
+model(async()=>changes([{...item070,text:'면접을 마침',quote:'면접 결과를 기다렸다',phase:'완료',source:1}]));
+badge.oncontextmenu({preventDefault(){}});
+const click070=async t=>root.all().find(e=>e.tag==='button'&&e.textContent===t).onclick();
+await click070('수집');await click070('기존 일정·부재 재판정');
+assert.equal(ctx.chatMetadata.asIs.facts[0].phase,'완료',errors.at(-1));
+assert.deepEqual(ctx.chatMetadata.asIs.done,{});
+await click070('직전 수집 취소');
+assert.equal(ctx.chatMetadata.asIs.facts[0].type,'일정');
+console.log('재판정 및 취소 OK');
 process.exit(0);
