@@ -1,6 +1,6 @@
-import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=075';
-import { canonical, closed, phases, tracked } from './lifecycle.js?v=075';
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=075';
+import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=076';
+import { canonical, closed, phases, tracked } from './lifecycle.js?v=076';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=076';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];
@@ -235,8 +235,38 @@ function objection(db, chat, entry, old, basis, tl, map, flagged) {
  * 수집 응답을 검증해 새 상태를 만든다. 원본 db는 바꾸지 않는다.
  * 반환값의 report는 저장 대상이 아니므로 열거되지 않게 붙인다.
  */
+// 재판정에서는 기존 속성을 보존하고 상태 변경에 필요한 필드만 검증한다.
+function reviewReply(raw,db,chat,ids,issues){
+  const skip=reason=>{issues.push(reason);return null;};
+  let data;
+  try { data=parseReply(raw); }
+  catch {skip('JSON 응답 누락 또는 잘림');return {changes:[],complete:true};}
+  if(!Array.isArray(data?.changes)||data.complete!==true){
+    skip('불완전한 재판정 응답');return {changes:[],complete:true};
+  }
+  const candidates=db.facts.filter(f=>tracked(f)&&!closed(f)&&!f.lock&&!invalid(f,chat)&&(f.source??f.at??0)<=ids.at(-1));
+  const changes=data.changes.map(f=>{
+    if(!f||typeof f!=='object')return skip('항목 형식 오류');
+    const hits=candidates.filter(x=>f.ref?refOf(x)===field(f.ref):x.key===field(f.key));
+    if(hits.length!==1)return skip('일정 ID 또는 항목명 불일치');
+    const old=hits[0], phase=field(f.phase), quote=field(f.quote);
+    if(!phases.includes(phase))return skip(old.key+' · 상태 누락 또는 미지원');
+    if(!quote||!field(f.text))return skip(old.key+' · 근거 또는 변경 내용 누락');
+    let source=typeof f.source==='string'&&/^#?\d+$/.test(f.source.trim())?Number(f.source.trim().replace('#','')):f.source;
+    const valid=i=>i>=(old.source??old.at??0)&&matchesQuote(chat[i].mes,quote);
+    if(!ids.includes(source)||!valid(source)){
+      const found=ids.filter(valid);
+      if(found.length!==1)return skip(old.key+' · 근거 메시지 번호 또는 인용 불일치');
+      source=found[0];
+    }
+    return {key:old.key,type:old.type,role:old.role,who:field(f.who)||old.who,place:old.place,
+      links:old.links||[],phase,quote,source,text:f.text,basis:f.basis,due:f.due};
+  }).filter(Boolean);
+  return {complete:true,changes};
+}
 export function merge(db, chat, ids, raw, range = false, flags = {}, review = false, speakers = null) {
-  const data = parseReply(raw);
+  const issues=[];
+  const data = review?reviewReply(raw,preparePlans(db,chat).next,chat,ids,issues):parseReply(raw);
   if (!Array.isArray(data.changes) || data.complete !== true) throw Error('불완전한 수집 결과');
   const next = reindex(structuredClone(db), chat);
   next.eligible ??= {};
@@ -245,7 +275,7 @@ export function merge(db, chat, ids, raw, range = false, flags = {}, review = fa
     if (!known.has(s?.source) || !Number.isFinite(s.days) || s.days <= 0 || s.days > 36500) continue;
     if (!findSkip(chat[s.source].mes) && !skipBlocked(chat[s.source].mes)) (next.skips ??= {})[stamp(chat[s.source])] ??= s.days;
   }
-  const report = { changes:splitPlans(next,chat), issues:[], applied: 0, covered: 0, held: 0, dropped: 0, bad: 0 }, visible = new Set();
+  const report = { changes:splitPlans(next,chat), issues, applied: 0, covered: 0, held: 0, dropped: 0, bad: 0 }, visible = new Set();
   const good = data.changes.map(f => {
     const entry = known.has(f?.source) ? clean(f) : null;
     if(entry){
@@ -259,8 +289,8 @@ export function merge(db, chat, ids, raw, range = false, flags = {}, review = fa
     }
     return entry && { quote:field(f.quote), entry: { ...entry, source: f.source, proof: stamp(chat[f.source]) }, basis: f.basis };
   }).filter(Boolean).sort((a, b) => a.entry.source - b.entry.source);
-  report.bad = data.changes.length - good.length;
-  if (data.changes.length && !good.length && !report.issues.length) throw Error('기억 형식 오류');
+  report.bad = (review?issues.length:0)+data.changes.length-good.length;
+  if (!review && data.changes.length && !good.length && !report.issues.length) throw Error('기억 형식 오류');
   const tl = clock(next, chat);
   for (const { entry, basis, quote } of good) {
     if (basis === '추측') { report.dropped++; continue; }
