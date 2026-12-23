@@ -1,11 +1,11 @@
-import {context,latest,instructions} from './scene.js?v=078';
-import * as sheet from './sheet.js?v=078';
-import * as charm from './charm.js?v=078';
-import {closed,tracked,phases,rename,naming,rules} from './lifecycle.js?v=078';
-import * as jev from './jev.js?v=078';
-import * as core from './core.js?v=078';
-import { COLLECT as BASE, CARD as CARD_BASE, JUDGE, retryHint } from './prompts.js?v=078';
-import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=078';
+import {context,latest,instructions} from './scene.js?v=079';
+import * as sheet from './sheet.js?v=079';
+import * as charm from './charm.js?v=079';
+import {closed,tracked,phases,rename,naming,rules} from './lifecycle.js?v=079';
+import * as jev from './jev.js?v=079';
+import * as core from './core.js?v=079';
+import { COLLECT as BASE, CARD as CARD_BASE, JUDGE, retryHint } from './prompts.js?v=079';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=079';
 
 const COLLECT=[BASE,naming,rules,instructions].join('\n'),CARD=CARD_BASE+'\n'+naming;
 const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
@@ -319,9 +319,10 @@ async function applyHide(next,batch,manual=false,allDone=opts.hideAllDone){
  if(id()!==key||ctx().chatMetadata.asIs!==was||ctx().chat!==chat||chat.length!==len)throw Error('채팅 변경으로 Hide 중지');
  if(manual && writing)throw Error("저장 중");
  const plan=core.hidePlan(next,chat,keep,manual,allDone);
- const summary='최근 '+keep+'개 유지 · 제외 '+plan.excluded+'개';
+ const inputs=plan.ids.filter(i=>chat[i].is_user).length;
+ const summary='입력 '+inputs+'개 · 답장 '+(plan.ids.length-inputs)+'개 · 최근 '+keep+'개 유지'+[...plan.reasons].map(([why,ids])=>' · '+why+' '+ids.length+'건(입력 '+ids.filter(i=>chat[i].is_user).length+')').join('');
  if(!plan.ids.length)return 'Hide 0개 · '+summary;
- if(manual&&!confirm('수집 완료 원문 '+plan.ids.length+'개를 프롬프트에서 제외할까요? '+summary+'\n'+(allDone?'빈 결과·검증 제외 원문 '+plan.extra+'개 포함. 해당 정보가 기억에 없을 수 있습니다. ':'')+'원문은 삭제되지 않습니다.'))return 'Hide 취소';
+ if(manual&&!confirm('수집 완료 원문 '+plan.ids.length+'개를 프롬프트에서 제외할까요? '+summary+'\n'+(plan.extra?'빈 결과·검증 제외 원문 '+plan.extra+'개 포함. 해당 정보가 기억에 없을 수 있습니다. ':'')+'원문은 삭제되지 않습니다.'))return 'Hide 취소';
  if(!await save(next,list=>core.hide(next,list,keep,batch,manual,allDone)))throw Error('채팅이 변경됐어요');
  return 'Hide '+plan.ids.length+'개 · '+summary;
 }
@@ -807,9 +808,9 @@ const views = {
       btn(p,'기존 일정·부재 재판정',reviewAll);
       btn(p,'기존 수집분 Hide',()=>hideCollected(false));
       btn(p,'수집 완료분 빈칸 채우기',()=>hideCollected(true));
-      btn(p, 'As Is 숨김 전체 복원', async () => { check(); await save({ ...db(), eligible: {} }, chat => core.restore(chat, null)); toastr.info('숨긴 원문을 모두 복원했어요'); });
+      btn(p, 'As Is 숨김 전체 복원', async () => { check(); await save({ ...db(), eligible: {},emptyInputs:{} }, chat => core.restore(chat, null)); toastr.info('숨긴 원문을 모두 복원했어요'); });
     }
-    elm(dlg,'div','수집 후 Hide '+(opts.hide?'켜짐':'꺼짐')+' · 최근 '+opts.keep+'개 유지'+(opts.keepTokens?' · 최소 '+opts.keepTokens+'토큰':'')+' · 현재 As Is 숨김 '+x.chat.filter(m=>m.is_system&&m.extra?.asIsHidden).length+'개');
+    elm(dlg,'div','수집 후 Hide '+(opts.hide?'켜짐':'꺼짐')+' · 최근 '+opts.keep+'개 유지'+(opts.keepTokens?' · 최소 '+opts.keepTokens+'토큰':'')+' · 숨김 입력 '+x.chat.filter(m=>m.is_system&&m.is_user&&m.extra?.asIsHidden).length+'개 / 답장 '+x.chat.filter(m=>m.is_system&&!m.is_user&&m.extra?.asIsHidden).length+'개');
     const info = elm(dlg, 'small', '미수집 ' + wait.length + '개 · 보낼 모델: ' + (profile?.name || '선택 안 함'));
     if (ids.length && x.chat.length) x.getTokenCountAsync(COLLECT + JSON.stringify(requestFor(ids))).then(n => { info.textContent += ' · 다음 전송 #' + ids[0] + '–' + ids.at(-1) + ', 약 ' + n + ' 토큰'; }).catch(() => {});
     if (db().card) cards().then(i => { if (cardMark(i) !== db().card) elm(info, 'div', '카드나 페르소나가 분석 이후 바뀌었어요. 다시 분석하세요.'); }).catch(() => {});

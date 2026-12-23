@@ -1,6 +1,6 @@
-import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=078';
-import { canonical, closed, phases, tracked } from './lifecycle.js?v=078';
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=078';
+import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=079';
+import { canonical, closed, phases, tracked } from './lifecycle.js?v=079';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=079';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];
@@ -50,7 +50,7 @@ export function reindex(db, chat) {
   for (const f of db.facts) { move(f); f.prev?.forEach(move); }
   for (const h of db.held || []) move(h.entry);
   if (db.held) db.held = db.held.filter(h => !invalid(h.entry, chat));
-  for (const name of ['done', 'eligible']) {
+  for (const name of ['done', 'eligible', 'emptyInputs']) {
     if (!db[name]) continue;
     const seen = new Set(Object.values(db[name])), next = {};
     chat.forEach((m, i) => { if (seen.has(stamp(m))) next[i] = stamp(m); });
@@ -335,7 +335,10 @@ export function merge(db, chat, ids, raw, range = false, flags = {}, review = fa
   }
   if(!review) for (const i of ids) {
     next.done[i] = stamp(chat[i]);
-    // 빈 결과·형식 오류·보류가 있는 구간은 원문을 남긴다.
+    // 내용 변경이 없는 정상 응답만 후속 답장과 묶는다.
+    if(chat[i].is_user && !data.changes.length && !report.bad)
+      (next.emptyInputs??={})[i]=next.done[i];
+    else if(next.emptyInputs)delete next.emptyInputs[i];
     if (report.covered && !report.bad && !visible.has(i)) next.eligible[i] = next.done[i]; else delete next.eligible[i];
   }
   next.history=[{at:Date.now(),review,start:ids[0],end:ids.at(-1),...report},...(next.history||[])].slice(0,30);
@@ -380,6 +383,15 @@ export function hidePlan(db,chat,keep,manual=false,allDone=false){
  const ids=[],reopened=[],held=new Set((db.held||[]).map(h=>h.entry.proof)), reasons=new Map();
  const sources=new Set(db.facts.map(f=>f.proof).filter(Boolean));
  let excluded=0,extra=0;
+ const paired=new Set();
+ let reply=false;
+ for(let i=chat.length-Math.max(1,keep)-1;i>=0;i--){
+  const m=chat[i],mark=stamp(m);
+  if(!m.is_user){
+   reply=!!m.mes && db.done[i]===mark && !held.has(mark) && !m.extra?.asIsKeep &&
+    (m.is_system ? !!m.extra?.asIsHidden : !m.extra?.asIsHidden && db.eligible?.[i]===mark);
+  }else if(reply && (manual || db.emptyInputs?.[i]===mark))paired.add(i);
+ }
  function skip(i,why){
   excluded++;
   if(!reasons.has(why))reasons.set(why,[]);
@@ -396,7 +408,7 @@ export function hidePlan(db,chat,keep,manual=false,allDone=false){
   if(db.done[i]!==mark){skip(i,'미수집·원문 변경');continue;}
   if(held.has(mark)){skip(i,'보류');continue;}
   if(db.eligible?.[i]!==mark&&!(manual&&sources.has(mark))){
-   if(!allDone){skip(i,'수집됨·검증 제외');continue;}
+   if(!allDone&&!paired.has(i)){skip(i,'수집됨·검증 제외');continue;}
    extra++;
   }
   ids.push(i);
@@ -722,7 +734,7 @@ export function clearCollection(state, all=false){
     if(!prior)return [];
     return [{key:f.key,who:f.who,role:f.role,pin:f.pin,lock:f.lock,...prior}];
   });
-  for(const k of ['history','undo','held','eligible','card','proposals'])delete next[k];
+  for(const k of ['history','undo','held','eligible','emptyInputs','card','proposals'])delete next[k];
   if(all){next.blocked=[];delete next.tombs}
   next.done={};
   next.collectionPaused=true;
