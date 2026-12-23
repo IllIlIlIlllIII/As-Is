@@ -1,6 +1,6 @@
-import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=077';
-import { canonical, closed, phases, tracked } from './lifecycle.js?v=077';
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=077';
+import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=078';
+import { canonical, closed, phases, tracked } from './lifecycle.js?v=078';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=078';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];
@@ -376,25 +376,35 @@ export function mergeCard(db, raw, mark) {
 
 /* ───────── 숨김 ───────── */
 
-export function hidePlan(db,chat,keep,manual=false){
- const ids=[],reopened=[],held=new Set((db.held||[]).map(h=>h.entry.proof));
- let excluded=0;
+export function hidePlan(db,chat,keep,manual=false,allDone=false){
+ const ids=[],reopened=[],held=new Set((db.held||[]).map(h=>h.entry.proof)), reasons=new Map();
+ const sources=new Set(db.facts.map(f=>f.proof).filter(Boolean));
+ let excluded=0,extra=0;
+ function skip(i,why){
+  excluded++;
+  if(!reasons.has(why))reasons.set(why,[]);
+  reasons.get(why).push(i);
+ }
  for(let i=0;i<chat.length-Math.max(1,keep);i++){
   const m=chat[i];
-  if(m.is_system||!m.mes||m.extra?.asIsKeep)continue;
-  if(m.extra?.asIsHidden){reopened.push(i);continue;}
+  if(m.is_system||!m.mes)continue;
+  if(m.extra?.asIsKeep||m.extra?.asIsHidden){
+   if(m.extra?.asIsHidden)reopened.push(i);
+   skip(i,'직접 복원');continue;
+  }
   const mark=stamp(m);
-  if(db.done[i]!==mark||held.has(mark)){excluded++;continue;}
-  if(db.eligible?.[i]!==mark){
-   // 이전 버전에서 적격 표시가 빠진 원문은 명시적인 수동 확인 후에만 복구한다.
-   if(!manual||!db.facts.some(f=>f.source===i&&f.proof===mark)){excluded++;continue;}
+  if(db.done[i]!==mark){skip(i,'미수집·원문 변경');continue;}
+  if(held.has(mark)){skip(i,'보류');continue;}
+  if(db.eligible?.[i]!==mark&&!(manual&&sources.has(mark))){
+   if(!allDone){skip(i,'수집됨·검증 제외');continue;}
+   extra++;
   }
   ids.push(i);
  }
- return {ids,reopened,excluded};
+ return {ids,reopened,excluded,extra,reasons};
 }
-export function hide(db,chat,keep,batch,manual=false){
- const plan=hidePlan(db,chat,keep,manual);
+export function hide(db,chat,keep,batch,manual=false,allDone=false){
+ const plan=hidePlan(db,chat,keep,manual,allDone);
  for(const i of plan.reopened){delete chat[i].extra.asIsHidden;chat[i].extra.asIsKeep=true;}
  for(const i of plan.ids){const m=chat[i];(m.extra??={}).asIsHidden=batch;m.is_system=true;}
 }

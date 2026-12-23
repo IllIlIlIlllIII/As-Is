@@ -1,17 +1,17 @@
-import {context,latest,instructions} from './scene.js?v=077';
-import * as sheet from './sheet.js?v=077';
-import * as charm from './charm.js?v=077';
-import {closed,tracked,phases,rename,naming,rules} from './lifecycle.js?v=077';
-import * as jev from './jev.js?v=077';
-import * as core from './core.js?v=077';
-import { COLLECT as BASE, CARD as CARD_BASE, JUDGE, retryHint } from './prompts.js?v=077';
-import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=077';
+import {context,latest,instructions} from './scene.js?v=078';
+import * as sheet from './sheet.js?v=078';
+import * as charm from './charm.js?v=078';
+import {closed,tracked,phases,rename,naming,rules} from './lifecycle.js?v=078';
+import * as jev from './jev.js?v=078';
+import * as core from './core.js?v=078';
+import { COLLECT as BASE, CARD as CARD_BASE, JUDGE, retryHint } from './prompts.js?v=078';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=078';
 
 const COLLECT=[BASE,naming,rules,instructions].join('\n'),CARD=CARD_BASE+'\n'+naming;
 const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
 const ctx = () => SillyTavern.getContext(), c = ctx();
 const DEFAULTS = {
-  auto: false, deleteWithSource:true, skip: true, hide: false, step: 20, keep: 20, keepTokens: 0, budget: 800, reply: 3000, profile: '', reference: false,
+  auto: false, deleteWithSource:true, skip: true, hide: false, hideAllDone:false, hideBadge:false, step: 20, keep: 20, keepTokens: 0, budget: 800, reply: 3000, profile: '', reference: false,
   dedupe: true, embed: false, embedMin: 0.35, judge: false, judgeProfile: '', judgeMode:'profile', jevThreshold:0.85, regen: false,
 };
 const opts = c.extensionSettings.asIs ??= {};
@@ -156,6 +156,7 @@ async function importCharm(files=null,lore=null){
 }
 
 const badge = btn($('#send_but')?.parentElement || $('#send_form') || document.body, 'As Is', () => busy ? open('수집') : collect()); badge.id = 'asis-badge';
+badge.hidden=!!opts.hideBadge;
 badge.innerHTML = `<svg aria-hidden="true" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
 <path d="M5 1.8Q5.5 4.7 8.3 5.1Q5.5 5.6 5 8.5Q4.6 5.6 1.7 5.1Q4.6 4.7 5 1.8" fill="currentColor" stroke="none"/>
 <circle cx="14" cy="15" r="8.7" fill="#ffe4a2"/>
@@ -312,23 +313,23 @@ function requestFor(ids, state = db()) {
   }
   return input;
 }
-async function applyHide(next,batch,manual=false){
+async function applyHide(next,batch,manual=false,allDone=opts.hideAllDone){
  const x=ctx(),chat=x.chat,key=id(),len=chat.length,was=x.chatMetadata.asIs;
  const keep=await core.keepCount(chat,opts.keep,opts.keepTokens,t=>x.getTokenCountAsync(t));
  if(id()!==key||ctx().chatMetadata.asIs!==was||ctx().chat!==chat||chat.length!==len)throw Error('채팅 변경으로 Hide 중지');
  if(manual && writing)throw Error("저장 중");
- const plan=core.hidePlan(next,chat,keep,manual);
+ const plan=core.hidePlan(next,chat,keep,manual,allDone);
  const summary='최근 '+keep+'개 유지 · 제외 '+plan.excluded+'개';
  if(!plan.ids.length)return 'Hide 0개 · '+summary;
- if(manual&&!confirm('수집 완료 원문 '+plan.ids.length+'개를 프롬프트에서 제외할까요? '+summary+'\n기존 재수집분 중 저장된 기억의 근거 원문도 포함합니다. 원문은 삭제되지 않습니다.'))return 'Hide 취소';
- if(!await save(next,list=>core.hide(next,list,keep,batch,manual)))throw Error('채팅이 변경됐어요');
+ if(manual&&!confirm('수집 완료 원문 '+plan.ids.length+'개를 프롬프트에서 제외할까요? '+summary+'\n'+(allDone?'빈 결과·검증 제외 원문 '+plan.extra+'개 포함. 해당 정보가 기억에 없을 수 있습니다. ':'')+'원문은 삭제되지 않습니다.'))return 'Hide 취소';
+ if(!await save(next,list=>core.hide(next,list,keep,batch,manual,allDone)))throw Error('채팅이 변경됐어요');
  return 'Hide '+plan.ids.length+'개 · '+summary;
 }
-async function hideCollected(){
+async function hideCollected(allDone=false){
  check();
  const next=core.reindex(structuredClone(db()),ctx().chat);
  busy='수집분 Hide';
- try{status=await applyHide(next,'manual-'+Date.now(),true);toastr.info(status,'As Is');}
+ try{status=await applyHide(next,'manual-'+Date.now(),true,allDone);toastr.info(status,'As Is');}
  finally{busy='';refresh();}
 }
 async function collect(range, quiet = false) {
@@ -804,7 +805,8 @@ const views = {
         refresh();toastr.success(status);
       });
       btn(p,'기존 일정·부재 재판정',reviewAll);
-      btn(p,'기존 수집분 Hide',hideCollected);
+      btn(p,'기존 수집분 Hide',()=>hideCollected(false));
+      btn(p,'수집 완료분 빈칸 채우기',()=>hideCollected(true));
       btn(p, 'As Is 숨김 전체 복원', async () => { check(); await save({ ...db(), eligible: {} }, chat => core.restore(chat, null)); toastr.info('숨긴 원문을 모두 복원했어요'); });
     }
     elm(dlg,'div','수집 후 Hide '+(opts.hide?'켜짐':'꺼짐')+' · 최근 '+opts.keep+'개 유지'+(opts.keepTokens?' · 최소 '+opts.keepTokens+'토큰':'')+' · 현재 As Is 숨김 '+x.chat.filter(m=>m.is_system&&m.extra?.asIsHidden).length+'개');
@@ -903,6 +905,7 @@ const views = {
         a.onchange = () => {
           opts[k] = min !== undefined ? Math.max(min, Math.min(max, step ? +a.value : Math.floor(+a.value))) || min : a.checked;
           if (min !== undefined) a.value = opts[k];
+          if(k==='hideBadge')badge.hidden=opts.hideBadge;
           if (k === 'embed' && opts.embed) { try { embedSource(ctx()); index(); } catch (e) { opts.embed = a.checked = false; error(e); } }
           saveOpts(); refresh(); inject()?.catch(error);
         };
@@ -960,15 +963,15 @@ const views = {
     pick(elm(panel,'section'), '수집용 연결 프로필', 'profile', profiles);
     elm(panel, 'small', '선택한 모델에 수집할 원문과 관련 기억을 보냅니다.');
 
-    rows([['deleteWithSource','원본 메시지 삭제 시 수집 기억도 삭제'],['auto', '자동 수집'], ['skip', '시간 스킵이 보이면 바로 수집'], ['step', '한 번에 수집할 메시지', 1, 100], ['reply', '수집 응답 한도 토큰', 500, 16000], ['reference', '수집할 때 캐릭터 설명·페르소나 함께 전송']]);
+    rows([['hideBadge','입력창 As Is 버튼 숨기기'],['deleteWithSource','원본 메시지 삭제 시 수집 기억도 삭제'],['auto', '자동 수집'], ['skip', '시간 스킵이 보이면 바로 수집'], ['step', '한 번에 수집할 메시지', 1, 100], ['reply', '수집 응답 한도 토큰', 500, 16000], ['reference', '수집할 때 캐릭터 설명·페르소나 함께 전송']]);
     card('기억 주입');
     rows([['budget', '주입 상한 토큰', 100, 8000], ['dedupe', '최근 메시지 3개에 있는 내용은 중복 주입하지 않기'], ['embed', '임베딩으로 표현이 다른 기억 찾기'], ['embedMin', '임베딩 유사도 기준', 0.05, 0.95, 0.05]]);
     let src = ''; try { src = embedSource(ctx()).source; } catch (e) { src = e.message; }
     elm(panel, 'small', '임베딩은 벡터 저장소 확장에 지정한 소스를 씁니다 · 현재 ' + src + '. 기억 문장과 최근 장면을 그 소스로 보냅니다.');
     if (opts.embed && id()) btn(elm(panel, 'section'), '이 채팅의 임베딩 색인 다시 만들기', async () => { await dropIndex(ctx(), id()); const n = await syncIndex(ctx(), id(), db().facts, t => spend('임베딩', t).catch(() => {})); notice = ''; toastr.success(n + '건을 색인했어요', 'As Is'); });
     card('원문 숨김');
-    rows([['hide', '수집 후 이전 원문 Hide'], ['keep', '최근 유지 메시지', 1, 500], ['keepTokens', '최근 유지 토큰 · 0이면 개수만 적용', 0, 200000]]);
-    elm(panel, 'small', 'Hide는 원문을 프롬프트에서만 제외합니다. 다른 확장의 자동 숨김과 함께 쓰지 마세요.');
+    rows([['hide', '수집 후 이전 원문 Hide'], ['hideAllDone','빈 결과·검증 제외 구간도 자동 Hide'], ['keep', '최근 유지 메시지', 1, 500], ['keepTokens', '최근 유지 토큰 · 0이면 개수만 적용', 0, 200000]]);
+    elm(panel, 'small', '빈 결과까지 숨기면 기억에 없는 내용이 누락될 수 있어요. 미수집·보류·직접 복원한 원문은 유지합니다. Hide는 원문을 프롬프트에서만 제외합니다. 다른 확장의 자동 숨김과 함께 쓰지 마세요.');
   },
 };
 function render() {

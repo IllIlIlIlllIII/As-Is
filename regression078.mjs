@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {fresh,merge,hidePlan,hide,restore,stamp} from './core.js';
+const chat=Array.from({length:9},(_,i)=>({mes:'원문 '+i}));
+const db=merge(fresh(),chat,[0,1,2,3,4,5,6,8],JSON.stringify({complete:true,changes:[]}));
+chat[1].extra={asIsKeep:true};
+chat[2].mes='수정';
+chat[3].is_system=true;
+db.held=[{entry:{proof:stamp(chat[4])}}];
+chat[5].extra={asIsHidden:'old'};
+assert.equal(hidePlan(db,chat,1).ids.length,0);
+const plan=hidePlan(db,chat,1,true,true);
+assert.deepEqual(plan.ids,[0,6]);
+assert.equal(plan.extra,2);
+hide(db,chat,1,'fill',true,true);
+assert.deepEqual(chat.flatMap((m,i)=>m.is_system?[i]:[]),[0,3,6]);
+restore(chat,'fill');
+assert.deepEqual(chat.flatMap((m,i)=>m.is_system?[i]:[]),[3]);
+console.log('빈 구간 채우기 및 보호 대상 OK');

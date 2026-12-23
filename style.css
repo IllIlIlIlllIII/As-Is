@@ -149,3 +149,10 @@
 #asis details:not(.group)>summary{padding:8px 0}
 #asis details input{box-sizing:border-box;max-width:100%}
 #asis .rp-scene{width:100%;padding:9px;border-radius:8px;background:#69b59b20;font-size:13px;overflow-wrap:anywhere}
+
+/* Keep extension controls within their panel on narrow screens. */
+#asis,#asis-choices,#asis-transfer{max-width:96vw!important;overflow-x:hidden;overflow-wrap:anywhere}
+#asis :is(article,section,details,.group,.rp-scene,button,input,textarea,select){box-sizing:border-box;min-width:0;max-width:100%}
+#asis :is(button,summary,label,pre){white-space:pre-wrap!important;overflow-wrap:anywhere}
+#asis .nav button{white-space:nowrap!important}
+#send_form button#asis-badge[hidden],button#asis-badge[hidden]{display:none!important}
