@@ -1,4 +1,4 @@
-import { types, roles } from './core.js?v=074';
+import { types, roles } from './core.js?v=075';
 
 const SHAPE = '형식 {"complete":true,"changes":[{"key":"에밀리 근무지","who":"에밀리","place":"본가","role":"근무지","type":"인물","text":"본가에서만 근무","links":["에밀리","본가","부모님 댁"]';
 const FIELDS = [

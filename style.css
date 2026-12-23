@@ -148,3 +148,4 @@
 #asis .phase{border-radius:12px;background:#69b59b30;padding:3px 8px;font-size:12px}
 #asis details:not(.group)>summary{padding:8px 0}
 #asis details input{box-sizing:border-box;max-width:100%}
+#asis .rp-scene{width:100%;padding:9px;border-radius:8px;background:#69b59b20;font-size:13px;overflow-wrap:anywhere}
