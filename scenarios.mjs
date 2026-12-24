@@ -59,7 +59,7 @@ await test('T03 근거 없는 등장은 충돌 후보로 보류', async () => {
   const at = (source, basis) => fact({ key: '아버지 위치', who: '아버지', role: '현 위치', place: '서울 거실', text: '서울 거실에 있음', source, basis });
   assert.deepEqual(core.conflictCandidates(db, chat.slice(0, 2), chat[1].mes).map(c => c.key), ['아버지 부재']);
   db = merge(db, chat, [1], reply([at(1, '서술')]));
-  assert.equal(db.held.length, 1); assert.equal(db.facts.length, 1); assert.ok(!db.eligible[1]);
+  assert.equal(db.held.length, 1); assert.equal(db.facts.length, 1); assert.ok(!db.eligible);
   assert.match((await prompt(db, chat.slice(0, 2))).prompt, /일본/);
   // 이동 과정이 나오면 받아들이고, 예전 부재는 더 이상 주입하지 않는다.
   db = merge(db, chat, [2], reply([at(2, '변경')]));
@@ -118,6 +118,7 @@ await test('T07 잠금과 삭제 차단', () => {
   of(db, '민준 근무지').lock = true; core.bury(db, of(db, '민준 반려동물'));
   db = merge(db, chat, [1, 2], reply([fact({ key: '민준의 고양이', who: '민준', text: '고양이를 키우고 있다', source: 1 }), fact({ key: '민준 직장', who: '민준', role: '근무지', place: '카페', text: '카페 직원', source: 2, basis: '변경' })]));
   assert.equal(db.facts.length, 1); assert.equal(db.facts[0].place, '서점'); assert.equal(db.held.length, 1);
+  assert.throws(()=>core.acceptHeld(db,chat,0),/잠금/);db.facts[0].lock=false;
   core.acceptHeld(db, chat, 0); assert.equal(db.facts[0].place, '카페');
   core.unblock(db, '민준 반려동물');
   assert.equal(merge(db, chat, [1], reply([fact({ key: '민준의 고양이', who: '민준', text: '고양이를 키우고 있다', source: 1 })])).facts.length, 2);
@@ -128,25 +129,20 @@ await test('T08 잘린 응답과 잘못된 형식', () => {
   for (const raw of ['', '{"complete":true,"changes":[{"key":"a"', '{"complete":false,"changes":[]}', reply([{ ...emily, source: 9 }])]) assert.throws(() => merge(db, chat, [0], raw));
   assert.equal(JSON.stringify(db), before);
   const mixed = merge(db, chat, [0], '설명\n```json\n' + reply([emily, { key: '깨짐' }]) + '\n```');
-  assert.equal(mixed.facts.length, 1); assert.deepEqual(mixed.eligible, {}, '일부가 깨진 묶음은 숨기지 않는다');
+  assert.equal(mixed.facts.length, 1); assert.equal(mixed.report.bad,1);
 });
 
 await test('T09 직접 숨긴 원문 보존', () => {
   const chat = [0, 1, 2, 3, 4].map(i => say('본문 ' + i)); chat[1].is_system = true;
   const db = merge(fresh(), chat, [0, 2, 3, 4], reply([emily]));
-  hide(db, chat, 1, 'b'); assert.deepEqual(chat.map(m => m.is_system || false), [true, true, true, true, false]);
-  chat[2].is_system = false; hide(db, chat, 1, 'c'); assert.equal(chat[2].is_system, false, '사용자가 다시 켠 원문은 숨기지 않는다');
-  const reopened = JSON.parse(JSON.stringify(chat)); restore(reopened);
-  assert.deepEqual(reopened.map(m => m.is_system || false), [false, true, false, false, false]);
+  assert.deepEqual(chat.map(m=>!!m.is_system),[false,true,false,false,false]);
 });
 
 await test('T10 빈 결과 구간과 넘치는 고정', async () => {
   const chat = [0, 1, 2, 3].map(i => say('본문 ' + i));
   let db = merge(fresh(), chat, [0, 1], reply([])); db = merge(db, chat, [2, 3], reply([{ ...emily, source: 2 }]));
-  hide(db, chat, 1, 'b'); assert.deepEqual(chat.map(m => !!m.is_system), [false, false, true, false]);
   db.facts[0].pin = true; db.facts[0].text = '근무하지 않는다 '.repeat(200);
   const r = await prompt(db, chat, 300); assert.equal(r.missing.length, 1); assert.ok(r.missing[0].tokens > 300); assert.doesNotMatch(r.prompt, /근무하지/);
-  assert.equal(await core.keepCount(chat, 1, 5, count), 3); assert.equal(await core.keepCount(chat, 3, 1, count), 3);
 });
 
 await test('카드 분석·내보내기·중복·검사 응답', async () => {

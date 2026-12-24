@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {fresh,merge,build,hide,restore,pending} from './core.js';
+import {fresh,merge,build,pending} from './core.js';
 const chat=['B집 전속','직접 숨김','일본 출장','본가 도착'].map((mes,i)=>({mes,is_system:i===1}));
 const a={key:'A 근무',type:'인물',text:'B집 전속',links:['B집','A'],source:0};
 const b={key:'아빠',type:'부재',text:'일본',links:['아빠'],source:2};
@@ -13,8 +13,6 @@ const p=await build(d,'B집으로 갔다',500,count);
 assert.match(p.prompt,/A 근무/);assert.match(p.prompt,/일본/);
 assert.doesNotMatch((await build(d,'C집 방문',500,count)).prompt,/A 근무/);
 assert.ok((await build(d,'B집',30,count)).tokens<=30);
-hide(d,chat,1,'batch');assert.deepEqual(chat.map(m=>m.is_system),[true,true,true,false]);
-restore(chat,'batch');assert.deepEqual(chat.map(m=>m.is_system),[false,true,false,false]);
 d.facts[0].lock=true;assert.equal(merge(d,chat,[0],raw([{...a,text:'다른 집'}])).facts[0].text,a.text);
 chat[3].mes='3개월 뒤';assert.ok(merge(d,chat,[3],raw([])).facts[1].stale);
 chat[0].mes='수정';assert.deepEqual(pending(d,chat),[0,3]);
@@ -25,9 +23,7 @@ const em={key:'에밀리 근무지',who:'에밀리',place:'본가',role:'근무�
 const ma={...em,key:'마리아 근무지',who:'마리아',place:'자택',links:['내 집'],source:2,text:'내 집 전속'};
 let state=merge(fresh(),messages,[0],raw([]));
 state=merge(state,messages,[1,2,3],raw([em,ma,{...b,source:3}]));
-hide(state,messages,1,'test');
 assert.ok(!messages[0].is_system);
-restore(messages);
 const {scene,boundary}=sceneFor(messages);
 assert.equal(boundary,4);
 const first=await build(state,scene,800,count,messages,boundary);

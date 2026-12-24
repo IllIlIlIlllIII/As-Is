@@ -1,5 +1,5 @@
 // 임베딩 검색. SillyTavern 서버의 벡터 저장소를 쓰므로 API 키는 이 확장을 거치지 않는다.
-import { hashText, lineOf } from './core.js?v=078';
+import { hashText, lineOf } from './core.js?v=0803';
 
 const synced = new Map(), found = new Map();
 const LOCAL_ONLY = ['webllm', 'koboldcpp'];
@@ -30,7 +30,7 @@ async function call(x, route, body, ms) {
     throw e.name === 'AbortError' ? Error('임베딩 응답 시간 초과') : e;
   } finally { clearTimeout(timer); }
 }
-const collection = chatId => 'asis_' + hashText(chatId);
+const collection = chatId => 'asis_next_' + hashText(chatId);
 const textOf = f => lineOf(f) + (f.links.length ? ' (' + f.links.join(', ') + ')' : '');
 const slotKey = (x, chatId) => JSON.stringify([collection(chatId), embedSource(x)]);
 

@@ -1,4 +1,4 @@
-import {findDate} from './time.js?v=078';
+import {findDate} from './time.js?v=0803';
 
 export const instructions = [
  'latestScene은 채팅 최신 시점 참고용이다. 과거 메시지에 소급하지 말고 각 메시지의 scene과 date를 기준으로 내일·모레·다음 주를 절대 날짜로 기록한다. previousScene과 장소와 시간 변화를 비교하되 등장하지 않은 사람의 위치를 추정하지 않는다.',

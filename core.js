@@ -1,14 +1,16 @@
-import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=079';
-import { canonical, closed, phases, tracked } from './lifecycle.js?v=079';
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=079';
+import {profileRoles,jobRoles,caution,former,prioritize} from './npc.js?v=0803';
+import {decision,readable,importance} from "./policy.js?v=0803";
+import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=0803';
+import { canonical, closed, phases, tracked } from './lifecycle.js?v=0803';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=0803';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];
-// 앞의 다섯 속성은 인물당 한 건만 유지한다.
-export const roles = ['근무지', '거주지', '현 위치', '부재', '소속', '인지', '장소 별칭', '인물 별칭', '기타'];
+
+export const roles = ['근무지', '거주지', '현 위치', '부재', '소속', '직업','고용 상태','담당 업무','근무 시간','경력', '관계', '인지', '장소 별칭', '인물 별칭', '기타'];
 export const fresh = () => ({ facts: [], done: {}, blocked: [] });
 
-const ONE = roles.slice(0, 5);
+const ONE = profileRoles.filter(k=>k!=='경력');
 const norm = x => String(x || '').toLowerCase().replace(/\s+/g, '');
 const field = x => typeof x === 'string' ? x.trim() : '';
 const uniq = list => [...new Set(list.map(field).filter(Boolean))];
@@ -32,10 +34,28 @@ export function hashText(s) {
   for (const c of String(s)) h = Math.imul(h ^ c.codePointAt(0), 16777619);
   return h >>> 0;
 }
-export const clock = (db, chat) => timeline(chat, db.skips, stamp);
-export const pending = (db, chat) => {
+export function clock(db,chat){
+  const tl=timeline(chat,db.skips,stamp);
+  const rp=latest(chat);
+  if(rp?.loc){
+    const prev=latest(chat,rp.id-1);
+    if(prev?.loc && norm(prev.loc)!==norm(rp.loc))tl.locationBoundary=rp.id;
+    else if(prev?.loc){
+      // 같은 장소에서 이어진 장면도 최초 이동 경계를 유지한다.
+      let cursor=prev;
+      while(cursor.id>tl.boundary){
+        const earlier=latest(chat,cursor.id-1);
+        if(!earlier?.loc)break;
+        if(norm(earlier.loc)!==norm(rp.loc)){tl.locationBoundary=cursor.id;break;}
+        cursor=earlier;
+      }
+    }
+  }
+  return tl;
+}
+export const pending = (db, chat, includeHidden=false) => {
   const done = new Set(Object.values(db.done));
-  return chat.map((_, i) => i).filter(i => chat[i].mes && (!chat[i].is_system || chat[i].extra?.asIsHidden) && !done.has(stamp(chat[i])));
+  return chat.map((_, i) => i).filter(i => readable(chat[i],includeHidden) && !done.has(stamp(chat[i])));
 };
 export const invalid = (f, chat) => !!f.proof && (!chat[f.source] || stamp(chat[f.source]) !== f.proof);
 
@@ -50,7 +70,7 @@ export function reindex(db, chat) {
   for (const f of db.facts) { move(f); f.prev?.forEach(move); }
   for (const h of db.held || []) move(h.entry);
   if (db.held) db.held = db.held.filter(h => !invalid(h.entry, chat));
-  for (const name of ['done', 'eligible', 'emptyInputs']) {
+  for (const name of ['done']) {
     if (!db[name]) continue;
     const seen = new Set(Object.values(db[name])), next = {};
     chat.forEach((m, i) => { if (seen.has(stamp(m))) next[i] = stamp(m); });
@@ -106,6 +126,7 @@ export function status(f, chat, tl) {
   const index = f.source ?? f.at;
   if (index == null || !tl) return f.stale ? { state: 'stale', note: '시점 확인' } : { state: 'ok' };
   const days = tl.now - (tl.at[Math.min(index, tl.at.length - 1)] ?? 0);
+  if(days<=0 && f.role==='현 위치' && index<tl.locationBoundary)return {state:'unsure',note:'장소 변경 · 현재 미확인',days:0};
   if (days <= 0) return { state: 'ok', days: 0 };
   if (scene(f)) return { state: 'stale', note: '시점 확인', days };
   const known = Number.isFinite(f.due);
@@ -181,11 +202,12 @@ export function parseReply(raw) {
 function clean(f) {
   if (!f || !types.includes(f.type) || !field(f.key) || !field(f.text) || !Array.isArray(f.links) || !f.links.every(x => typeof x === 'string')) return null;
   const entry = { key: f.key.trim(), type: f.type, text: f.text.trim(), who: field(f.who), role: roles.includes(f.role) ? f.role : '기타', place: field(f.place), links: uniq(f.links) };
+  if(f.type==='사건'&&importance.includes(f.impact))entry.impact=f.impact;
   if (phases.includes(f.phase)) entry.phase=f.phase;
   if (Number.isFinite(f.due) && f.due >= 0) entry.due = f.due;
   return entry;
 }
-const version = f => ({ phase:f.phase, role:f.role, who:f.who, text: f.text, type: f.type, place: f.place, links: f.links, source: f.source, proof: f.proof, at: f.at, atProof: f.atProof, due: f.due, origin: f.origin });
+const version = f => ({ impact:f.impact, phase:f.phase, role:f.role, who:f.who, text: f.text, type: f.type, place: f.place, links: f.links, source: f.source, proof: f.proof, at: f.at, atProof: f.atProof, due: f.due, origin: f.origin });
 function write(db, old, entry) {
   if (!old) { db.facts.push(entry); return; }
   const keep = { key: old.key };
@@ -193,7 +215,7 @@ function write(db, old, entry) {
   // 같은 장소에 대한 갱신이면 사용자가 모아 둔 별칭을 잃지 않는다.
   if (norm(old.place) === norm(entry.place)) keep.links = uniq([...entry.links, ...old.links]).slice(0, 16);
   if (old.proof !== entry.proof && (old.phase !== entry.phase || old.text !== entry.text || old.source !== entry.source)) keep.prev = [version(old), ...(old.prev || [])].slice(0, 4);
-  for (const k of ['phase','due', 'origin', 'at', 'atProof']) delete old[k];
+  for (const k of ['impact','phase','due', 'origin', 'at', 'atProof']) delete old[k];
   Object.assign(old, entry, keep);
 }
 function locate(db, entry) {
@@ -264,12 +286,12 @@ function reviewReply(raw,db,chat,ids,issues){
   }).filter(Boolean);
   return {complete:true,changes};
 }
-export function merge(db, chat, ids, raw, range = false, flags = {}, review = false, speakers = null) {
+export function merge(db, chat, ids, raw, range = false, flags = {}, review = false, speakers = null, approval = null, holds = new Map()) {
   const issues=[];
   const data = review?reviewReply(raw,preparePlans(db,chat).next,chat,ids,issues):parseReply(raw);
   if (!Array.isArray(data.changes) || data.complete !== true) throw Error('불완전한 수집 결과');
   const next = reindex(structuredClone(db), chat);
-  next.eligible ??= {};
+
   const known = new Set(ids);
   for (const s of !review && Array.isArray(data.skips) ? data.skips : []) {
     if (!known.has(s?.source) || !Number.isFinite(s.days) || s.days <= 0 || s.days > 36500) continue;
@@ -287,12 +309,13 @@ export function merge(db, chat, ids, raw, range = false, flags = {}, review = fa
       }
       if(entry.type==='일정' && /오늘|내일|모레|다음\s*주/.test(entry.text))entry.text=absolute(entry.text,latest(chat,f.source)?.date);
     }
-    return entry && { quote:field(f.quote), entry: { ...entry, source: f.source, proof: stamp(chat[f.source]) }, basis: f.basis };
+    return entry && { screenKey:f.source+'|'+(f.ref?entry.key:f.key), quote:field(f.quote), entry: { ...entry, source: f.source, proof: stamp(chat[f.source]) }, basis: f.basis };
   }).filter(Boolean).sort((a, b) => a.entry.source - b.entry.source);
   report.bad = (review?issues.length:0)+data.changes.length-good.length;
   if (!review && data.changes.length && !good.length && !report.issues.length) throw Error('기억 형식 오류');
   const tl = clock(next, chat);
-  for (const { entry, basis, quote } of good) {
+  for (const { entry, basis, quote, screenKey } of good) {
+    if(approval && !review && entry.type==='현재' && entry.role!=='현 위치'){report.dropped++;continue;}
     if (basis === '추측') { report.dropped++; continue; }
     const map = aliases(next.facts), proof = entry.proof;
     let exact=next.facts.find(f=>f.key===entry.key);
@@ -320,14 +343,18 @@ export function merge(db, chat, ids, raw, range = false, flags = {}, review = fa
     if (buried(next, entry)) { report.dropped++; continue; }
     if (old && !invalid(old, chat) && old.source > entry.source) { report.covered++; continue; }
     const unknown=speakers && entry.who && ![...speakers,...ids.flatMap(i=>[chat[i].name,chat[i].mes]),...next.facts.map(f=>f.who),...(next.dictionary||[]).map(pair=>pair[1])].some(t=>String(t||'').includes(entry.who));
-    const why = (unknown ? '원문에서 인물 표기를 확인할 수 없어요' : '') || (entry.phase && old && (old.lock || basis==='대사' || flags[proof]?.length) ? '상태 변경 근거 확인' : '') || objection(next, chat, entry, old, basis, tl, map, flags[proof]?.some(n => sameName(n, entry.who, map)));
+    const risk = review ? "" : decision(approval,entry,old,basis,quote && matchesQuote(chat[entry.source].mes,quote));
+    const why = holds.get(screenKey) || holds.get(entry.source+'|'+entry.key) || (!review && approval && caution(entry,quote)) || (unknown ? '원문에서 인물 표기를 확인할 수 없어요' : '') || (entry.phase && old && (old.lock || basis==='대사' || flags[proof]?.length) ? '상태 변경 근거 확인' : '') || objection(next, chat, entry, old, basis, tl, map, flags[proof]?.some(n => sameName(n, entry.who, map))) || risk;
     if (why === 'same') { report.covered++; continue; }
     if (why) {
+      if(old)entry.key=old.key;
       const same = (next.held ??= []).find(h => (slot(h.entry) || h.entry.key) === (slot(entry) || entry.key));
+      if (same && same.entry.source>entry.source){report.dropped++;continue;}
       if (same) Object.assign(same, { entry, why }); else next.held.push({ entry, why });
       visible.add(entry.source); report.held++; continue;
     }
     if (!old) entry.key = freeKey(next, entry);
+    if(next.held)next.held=next.held.filter(h=>h.entry.key!==entry.key||h.entry.source>entry.source);
     report.changes.push({key:entry.key,source:entry.source,before:old?.text,after:entry.text,phase:entry.phase,quote:quote?.slice(0,100)});
     write(next, old, entry);
     report.changes.push(...splitPlans(next,chat,[old||entry]));
@@ -335,11 +362,6 @@ export function merge(db, chat, ids, raw, range = false, flags = {}, review = fa
   }
   if(!review) for (const i of ids) {
     next.done[i] = stamp(chat[i]);
-    // 내용 변경이 없는 정상 응답만 후속 답장과 묶는다.
-    if(chat[i].is_user && !data.changes.length && !report.bad)
-      (next.emptyInputs??={})[i]=next.done[i];
-    else if(next.emptyInputs)delete next.emptyInputs[i];
-    if (report.covered && !report.bad && !visible.has(i)) next.eligible[i] = next.done[i]; else delete next.eligible[i];
   }
   next.history=[{at:Date.now(),review,start:ids[0],end:ids.at(-1),...report},...(next.history||[])].slice(0,30);
   refreshStale(next, chat);
@@ -351,9 +373,15 @@ export function refreshStale(db, chat) {
   for (const f of db.facts) f.stale = ['stale', 'unsure'].includes(status(f, chat, tl).state);
 }
 export function acceptHeld(db, chat, index) {
-  const [h] = db.held.splice(index, 1), old = locate(db, h.entry);
+  const h=db.held[index];
+  if(!h||invalid(h.entry,chat))throw Error('근거 원문이 바뀌었습니다');
+  const old=h.entry.phase?db.facts.find(f=>f.key===h.entry.key):locate(db,h.entry);
+  if(old?.lock)throw Error('기존 항목 잠금을 먼저 해제하세요');
+  if(old?.source>h.entry.source)throw Error('더 최신 근거가 있습니다');
+  db.held.splice(index,1);
   if (!old) h.entry.key = freeKey(db, h.entry);
   write(db, old, h.entry);
+  splitPlans(db,chat,[old||h.entry]);
   refreshStale(db, chat);
 }
 
@@ -377,76 +405,20 @@ export function mergeCard(db, raw, mark) {
   return next;
 }
 
-/* ───────── 숨김 ───────── */
-
-export function hidePlan(db,chat,keep,manual=false,allDone=false){
- const ids=[],reopened=[],held=new Set((db.held||[]).map(h=>h.entry.proof)), reasons=new Map();
- const sources=new Set(db.facts.map(f=>f.proof).filter(Boolean));
- let excluded=0,extra=0;
- const paired=new Set();
- let reply=false;
- for(let i=chat.length-Math.max(1,keep)-1;i>=0;i--){
-  const m=chat[i],mark=stamp(m);
-  if(!m.is_user){
-   reply=!!m.mes && db.done[i]===mark && !held.has(mark) && !m.extra?.asIsKeep &&
-    (m.is_system ? !!m.extra?.asIsHidden : !m.extra?.asIsHidden && db.eligible?.[i]===mark);
-  }else if(reply && (manual || db.emptyInputs?.[i]===mark))paired.add(i);
- }
- function skip(i,why){
-  excluded++;
-  if(!reasons.has(why))reasons.set(why,[]);
-  reasons.get(why).push(i);
- }
- for(let i=0;i<chat.length-Math.max(1,keep);i++){
-  const m=chat[i];
-  if(m.is_system||!m.mes)continue;
-  if(m.extra?.asIsKeep||m.extra?.asIsHidden){
-   if(m.extra?.asIsHidden)reopened.push(i);
-   skip(i,'직접 복원');continue;
-  }
-  const mark=stamp(m);
-  if(db.done[i]!==mark){skip(i,'미수집·원문 변경');continue;}
-  if(held.has(mark)){skip(i,'보류');continue;}
-  if(db.eligible?.[i]!==mark&&!(manual&&sources.has(mark))){
-   if(!allDone&&!paired.has(i)){skip(i,'수집됨·검증 제외');continue;}
-   extra++;
-  }
-  ids.push(i);
- }
- return {ids,reopened,excluded,extra,reasons};
-}
-export function hide(db,chat,keep,batch,manual=false,allDone=false){
- const plan=hidePlan(db,chat,keep,manual,allDone);
- for(const i of plan.reopened){delete chat[i].extra.asIsHidden;chat[i].extra.asIsKeep=true;}
- for(const i of plan.ids){const m=chat[i];(m.extra??={}).asIsHidden=batch;m.is_system=true;}
-}
-export function restore(chat, batch) {
-  for (const m of chat) if (m.extra?.asIsHidden && (!batch || m.extra.asIsHidden === batch)) {
-    delete m.extra.asIsHidden; m.is_system = false;
-  }
-}
-/** 최근 원문을 토큰 기준으로 남길 때 유지할 메시지 수. 최소 개수보다 줄어들지 않는다. */
-export async function keepCount(chat, least, tokens, count) {
-  if (!tokens) return least;
-  let sum = 0, n = 0;
-  while (n < chat.length && (n < least || sum < tokens)) sum += await count(chat[chat.length - 1 - n++].mes || '');
-  return Math.max(1, n);
-}
-
 /* ───────── 주입 ───────── */
 
 export function sceneFor(chat, tl = timeline(chat, {}, stamp)) {
   const visible = [];
   for (let i = chat.length - 1; i >= 0 && visible.length < 4; i--) {
     if (!chat[i].is_system) visible.unshift(chat[i].mes);
-    if (i === tl.boundary) break;
+    if (i === tl.boundary || i === tl.locationBoundary) break;
   }
   return { scene: visible.join('\n'), boundary: tl.boundary };
 }
 export function lineOf(f, state) {
   const parts = [f.who, f.role === '기타' ? '' : f.role, f.place].filter(Boolean);
   const label = parts.length ? parts.filter((p, i) => i < 1 || !norm(f.text).includes(norm(p))).join(' · ') : f.key;
-  const note = state?.state === 'unsure' ? ' (' + describeDays(state.days) + ' 전 확인 · 현재 미확인)' : '';
+  const note = state?.state === 'unsure' && state.days===0 ? ' (이전 장면 · 현재 미확인)' : state?.state === 'unsure' ? ' (' + describeDays(state.days) + ' 전 확인 · 현재 미확인)' : '';
   return (closed(f) ? '[과거 · '+f.phase+'] ' : f.phase && state?.state!=='unsure' ? '['+f.phase+'] ' : '') + label + ' — ' + f.text + note;
 }
 // 가장 최근에 완료한 이동만 채택. 질문·미래·부정·인용에는 장소를 강제하지 않는다.
@@ -491,7 +463,7 @@ export function secrecy(rule){
 
 const RANK = { pin: 10, away: 9, now: 8, direct: 7, unsure: 6, meaning: 5, event: 4.5, link: 4, otherAway: 3, linkEvent: 2, base: 1 };
 
-export async function build(db, sceneText, budget, count, chat = null, _boundary, { semantic = new Set(), hubs = [], dedupe = false } = {}) {
+export async function build(db, sceneText, budget, count, chat = null, _boundary, { semantic = new Set(), hubs = [], dedupe = false, select = null } = {}) {
   if(db.dictionary?.length) sceneText=canonical({text:sceneText},db.dictionary).text;
   const tl = chat && clock(db, chat), sceneSkip = !chat && findSkip(sceneText);
   const flat = norm(sceneText), raw = sceneText.toLowerCase(), log = [];
@@ -504,10 +476,10 @@ export async function build(db, sceneText, budget, count, chat = null, _boundary
     rows.push({ f, origin, state, keys: uniq([f.who, f.place, ...f.links]).map(norm) });
   }
   // 같은 인물의 부재와 현 위치가 함께 있으면 나중에 확인된 쪽만 쓴다.
-  const latest = new Map();
+  const positions = new Map();
   for (const r of rows) if (r.f.who && (r.f.role === '현 위치' || r.f.role === '부재')) {
-    const at = r.f.source ?? r.f.at ?? -1, k = norm(r.f.who), top = latest.get(k);
-    if (!top || at > top.at) latest.set(k, { at, r });
+    const at = r.f.source ?? r.f.at ?? -1, k = norm(r.f.who), top = positions.get(k);
+    if (!top || at > top.at) positions.set(k, { at, r });
   }
   const map = aliases(rows.map(r => r.f)), known = new Map();
   const route = movement(rows, raw, map);
@@ -518,37 +490,59 @@ export async function build(db, sceneText, budget, count, chat = null, _boundary
   for (const r of rows) for (const k of new Set(r.keys)) freq.set(k, (freq.get(k) || 0) + 1);
   const hub = new Set(hubs.map(norm));
   for (const [k, n] of freq) if (rows.length > 10 && n > rows.length * 0.4) hub.add(k);
-  const related = new Map();
+  const employment=new Map(rows.filter(r=>r.f.role==='고용 상태'&&r.state.state==='ok').map(r=>[norm(r.f.who),r.f]));
+  const related = new Map(), staff=new Map(), departed=new Set();
+  const rp=chat&&latest(chat);
+  const userHubs=new Set(hubs.map(norm));
+  const loc=rp?.id>=tl?.boundary && rp?.loc && !route ? rp.loc.toLowerCase() : '';
+  const locationHit=k=>loc&&[k,...(map.get(k)||[])].some(a=>mentions(a,loc,norm(loc)));
   for (const r of rows) {
     r.via = r.keys.filter(k => !hub.has(k)).map(reach).find(Boolean);
     // 사용자 자신에 관한 항목은 이름이 늘 나오므로 직접 언급보다 뒤로 미룬다.
     r.common = !r.via && r.keys.length && r.keys.every(k => hub.has(k)) && r.keys.some(reach);
+    if(former(r.f,employment,norm)){r.former=true;continue;}
     if (route && r.f.role==='근무지' && r.f.place) {
       const name=norm(r.f.who);
       const named=name && [name,...(map.get(name)||[])].some(k=>mentions(k,route.line,norm(route.line))||mentions(k,raw.split('\n').at(-1),norm(raw.split('\n').at(-1))));
       if (sameName(r.f.place,route.end,map)) { r.destination=!!route.start; r.via ||= route.end; }
-      else if (!named && !r.origin.pin) { r.departed=true; continue; }
+      else if (!named && !r.origin.pin) { r.departed=true; departed.add(name); continue; }
     }
+    if(r.f.who && r.state.state==='ok' && ['근무지','거주지','현 위치'].includes(r.f.role) && r.f.place){
+      const k=norm(r.f.place), name=norm(r.f.who);
+      const here=locationHit(k);
+      if(here && !r.via)r.via=k;
+      const alias=r.f.links.some(a=>norm(a)!==name && /댁|본가|저택|집|자택|별장/.test(a)&&hit(norm(a)));
+      if(r.destination||here||reach(k)||alias){
+        r.placeMatch=true;
+        staff.set(name,r.f.place);
+      }
+    }
+    if(r.f.role==='직업'&&r.via&&r.state.state==='ok')staff.set(norm(r.f.who),'직업');
     const spread = r.via && r.state.state === 'ok' && r.f.type !== '현재' && !/별칭$/.test(r.f.role);
     if (spread && r.state.state !== 'stale') for (const k of r.keys) for (const x of [k, ...(map.get(k) || [])]) if (!hub.has(x) && !related.has(x)) related.set(x, r.f.key);
   }
   const recent = new Set();
   if (dedupe && chat) for (let i = chat.length - 1, n = 0; i >= Math.max(0, tl.boundary) && n < 3; i--) if (!chat[i].is_system) { recent.add(i); n++; }
   for (const r of rows) {
-    const { f, origin, state } = r, top = f.who && latest.get(norm(f.who));
+    const { f, origin, state } = r, top = f.who && positions.get(norm(f.who));
     const link = r.keys.map(k => related.get(k)).find(k => k && k !== f.key);
     const away = f.type === '부재' || f.role === '부재';
     r.rank = 0; r.reason = '미선택';
-    if (r.departed) { r.reason='도착지 외 근무지'; continue; }
+    if(r.former){r.reason='고용 종료 이전 기록';continue;}
+    const relatedPlace=staff.get(norm(f.who));
+    const directPerson=f.who && !userHubs.has(norm(f.who)) && reach(norm(f.who));
+    const linked=relatedPlace&&!departed.has(norm(f.who));
+    r.npc=profileRoles.includes(f.role)&&!!(directPerson||linked||r.placeMatch);
+    if (r.departed || (departed.has(norm(f.who))&&jobRoles.includes(f.role)&&!origin.pin)) { r.reason='도착지 외 근무지'; continue; }
     if (top && top.r !== r && ['현 위치', '부재'].includes(f.role)) { r.reason = '최신 위치로 대체'; continue; }
-    if (state.state === 'stale' || (state.state === 'unsure' && !r.via && !link)) { r.reason = state.note; continue; }
+    if (state.state === 'stale' || (state.state === 'unsure' && !r.via && !link && !linked)) { r.reason = state.note; continue; }
     const set = (name, reason) => { r.rank = RANK[name]; r.reason = reason; };
     if(state.state==='unsure' && f.role==='현 위치' && !/마지막|어디|행방|위치|where/i.test(raw)){r.reason='지난 위치';continue;}
     if (closed(f)) {
       if (!r.via && !semantic.has(origin.key)) {r.reason='종료된 기록';continue;}
       set('event','과거 기록');
     } else if (origin.pin) set('pin', '고정');
-    else if (dedupe && !away && recent.has(f.source)) { r.reason = '최근 원문에 있음'; continue; }
+    else if (dedupe && !away && !r.npc && recent.has(f.source)) { r.reason = '최근 원문에 있음'; continue; }
     else {
       const person=f.who && reach(norm(f.who));
       const place=f.place && reach(norm(f.place));
@@ -559,12 +553,16 @@ export async function build(db, sceneText, budget, count, chat = null, _boundary
         if(f.role==='현 위치'&&(!person||!(/마지막|어디|행방|위치|where/i.test(raw)))) {r.reason='이전 시점';continue}
         set('unsure','마지막 확인값');
       }
-      else if(away && (!f.who||person||place||r.via||link)) set('away','부재');
+      else if(away && (!f.who||person||place||r.via||link||linked)) set('away','부재');
       else if(f.role==='현 위치' || f.type==='현재'){
-        if(person||place||(!f.who&&r.via))set('now','현재');
+        if(person||place||r.placeMatch||linked||(!f.who&&r.via))set('now',linked?'위치 확인 · '+relatedPlace:'현재');
       }
       else if(/별칭$/.test(f.role)){
         if(r.via && /호칭|별명|부르|불러|이름|nickname/i.test(raw))set('direct','호칭');
+      }
+      else if(r.npc && (jobRoles.includes(f.role)||f.role==='고용 상태'||f.role==='경력'||r.placeMatch)){
+        r.rank=['직업','근무지','고용 상태'].includes(f.role)?7.8:f.role==='경력'?6.2:7.2;
+        r.reason=r.destination?'도착지':r.via?'직접 언급':'장소·직업 연결 '+relatedPlace;
       }
       else if(f.role==='근무지'||f.role==='거주지'){
         if(r.destination||place||near||(person&&(f.role==='근무지'?work:home))||(!person&&r.via&&f.links.some(k=>hit(norm(k)))))set('direct',r.destination?'도착지':'직접 언급');
@@ -576,13 +574,15 @@ export async function build(db, sceneText, budget, count, chat = null, _boundary
     const cause = r.via ? '“' + r.via + '”' : link && r.reason !== '의미 유사' ? '← ' + link : '';
     if (r.rank && cause) r.reason += ' ' + cause;
     r.line = !origin.pin && state.state==='unsure' && f.role==='현 위치' && f.place && !/이동|출발|향하|가는 중|예정|떠나|경유/.test(f.text)
-      ? f.who+' · 최종 위치 '+f.place+' ('+describeDays(state.days)+' 전 · 현재 미확인)' : lineOf(f, state);
+      ? f.who+' · 최종 위치 '+f.place+' ('+(state.days?describeDays(state.days)+' 전':'이전 장면')+' · 현재 미확인)' : lineOf(f, state);
   }
+  if(select)await prioritize(rows,chat,select,log);
   const rule=secrecy(db.secrecy);
   if(rule){
     const origin={key:'비밀 유지',pin:true};
     rows.push({origin,f:origin,rank:11,reason:'공개 제한',line:rule});
   }
+  for(const h of db.held||[])log.push('검토 대기 · '+h.entry.key+' · '+h.why);
   const wanted = [...rows].reverse().filter(r => r.rank).sort((a, b) => b.rank - a.rank);
   const actors=new Set(wanted.filter(r=>r.via&&r.f.who).map(r=>norm(r.f.who)));
   const target=Math.min(budget,actors.size>=3?600:300);
@@ -593,14 +593,14 @@ export async function build(db, sceneText, budget, count, chat = null, _boundary
     const part = wanted.slice(i, i + 24);
     if (i && used > budget - 8) { part.forEach(r => r.over = true); continue; }
     const sizes = await Promise.all(part.map(async r => r.rank===11 ? (await count(HEADER+'\n'+r.line))-used : count('\n' + r.line)));
-    part.forEach((r, n) => { r.size = sizes[n]; if (used + r.size <= (r.rank>=RANK.now || r.destination || r.f.role==='근무지' && r.via || r.f.type==='인지' || r.f.role==='인지' ? budget : target)) { used += r.size; picked.push(r); } else r.over = true; });
+    part.forEach((r, n) => { r.size = sizes[n]; if (used + r.size <= (r.npc || r.rank>=RANK.now || r.destination || r.f.role==='근무지' && r.via || r.f.type==='인지' || r.f.role==='인지' ? budget : target)) { used += r.size; picked.push(r); } else r.over = true; });
   }
   const text = () => picked.length ? HEADER + '\n' + picked.map(r => r.line).join('\n') : '';
   let prompt = text(), tokens = prompt ? await count(prompt) : 0;
   while (tokens > budget && picked.length) { const r = picked.pop(); r.over = true; prompt = text(); tokens = prompt ? await count(prompt) : 0; }
   for (const r of wanted) if (r.over) { if (r.origin.pin) missing.push({ key: r.f.key, tokens: r.size || 0 }); r.reason = r.origin.pin ? '고정 예산 초과' : '주입 한도 초과'; }
   const chosen = new Set(picked);
-  for (const r of [...wanted, ...rows.filter(r => !r.rank)]) log.push((chosen.has(r) ? '✓ ' : '') + r.reason + ' · ' + r.f.key + (r.f.restored ? ' · 이전 값' : ''));
+  for (const r of [...wanted, ...rows.filter(r => !r.rank)]) log.push((chosen.has(r) ? '✓ ' : '') + r.reason + ' · ' + r.f.key + (r.f.source!=null?' · #'+r.f.source:'') + (r.f.restored ? ' · 이전 값' : ''));
   return { prompt, tokens, log, missing, picked: picked.map(r => r.origin.key) };
 }
 
@@ -633,10 +633,11 @@ export function relevantFacts(db, chat, ids) {
 /** 답변에 등장한 인물의 유효한 제약만 고른다. 후보가 없으면 모델을 부르지 않는다. */
 export function conflictCandidates(db, chat, reply, limit = 12, pronouns = true) {
   const tl = clock(db, chat), map = aliases(db.facts.map(f=>resolve(f,chat)).filter(Boolean)), flat = norm(reply), raw = reply.toLowerCase(), out = [];
+  const employment=new Map(db.facts.map(f=>resolve(f,chat)).filter(f=>f?.role==='고용 상태').map(f=>[norm(f.who),f]));
   for (const origin of db.facts) {
     const f = resolve(origin, chat);
-    if (!f || !f.who || status(f, chat, tl).state !== 'ok') continue;
-    if (!(['근무지', '현 위치', '부재', '인지'].includes(f.role) || ['부재', '인지'].includes(f.type))) continue;
+    if (!f || former(f,employment,norm) || !f.who || status(f, chat, tl).state !== 'ok') continue;
+    if (!([...profileRoles,'인지'].includes(f.role) || ['부재', '인지'].includes(f.type))) continue;
     if (closed(f) || f.source === chat.length - 1) continue;
     const who = norm(f.who);
     const names=[who,...(map.get(who)||[])];
@@ -734,7 +735,7 @@ export function clearCollection(state, all=false){
     if(!prior)return [];
     return [{key:f.key,who:f.who,role:f.role,pin:f.pin,lock:f.lock,...prior}];
   });
-  for(const k of ['history','undo','held','eligible','emptyInputs','card','proposals'])delete next[k];
+  for(const k of ['history','undo','held','card','proposals'])delete next[k];
   if(all){next.blocked=[];delete next.tombs}
   next.done={};
   next.collectionPaused=true;

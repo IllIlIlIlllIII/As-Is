@@ -1,4 +1,4 @@
-import {findDate} from './time.js?v=078';
+import {findDate} from './time.js?v=0803';
 export function fields(x){
  const c=x.characters?.[x.characterId];
  return {description:c?.description||'',personality:c?.personality||'',scenario:c?.scenario||'',persona:x.powerUserSettings?.persona_description||''};
