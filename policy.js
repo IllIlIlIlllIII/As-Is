@@ -20,7 +20,7 @@ export function decision(mode,f,old,basis,quoted){
  if(f.type==='사건'&&!f.phase&&!f.impact)return '설정에 미치는 영향 확인 필요';
  if(mode==='balanced'){
   if(old && old.text!==f.text)return '기존 설정 변경';
-  if(['인지','관계','인물 별칭','장소 별칭'].includes(f.role)||f.type==='인지'||f.type==='사건')return '관계·인지·사건 검토';
+  if(['인지','인물 별칭','장소 별칭'].includes(f.role)||f.type==='인지'||f.type==='사건')return '관계·인지·사건 검토';
  }
  return '';
 }

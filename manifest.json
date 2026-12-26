@@ -4,7 +4,7 @@
   "js": "index.js",
   "css": "style.css",
   "author": "As Is · Next",
-  "version": "0.8.0-preview.3",
+  "version": "0.8.0-preview.4",
   "minimum_client_version": "1.13.0",
   "auto_update": false,
   "requires": [],

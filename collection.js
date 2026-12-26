@@ -1,8 +1,8 @@
-import {brief,readable} from './policy.js?v=0803';
-import {naming,rules} from './lifecycle.js?v=0803';
-import {context,instructions} from './scene.js?v=0803';
-import * as core from './core.js?v=0803';
-import {COLLECT as BASE,CARD as CARD_BASE} from './prompts.js?v=0803';
+import {brief,readable} from './policy.js?v=0804';
+import {naming,rules} from './lifecycle.js?v=0804';
+import {context,instructions} from './scene.js?v=0804';
+import * as core from './core.js?v=0804';
+import {COLLECT as BASE,CARD as CARD_BASE} from './prompts.js?v=0804';
 export const COLLECT=[BASE,naming,rules,instructions,brief].join('\n'),CARD=CARD_BASE+'\n'+naming;
 export function payload(x,opts,ids,state) {
   const input = { dictionary:state.dictionary||[], speakers:[x.name1,x.name2,x.characters?.[x.characterId]?.name].filter(Boolean), ...core.relevantFacts(core.preparePlans(state,x.chat).next, x.chat, ids), ...context(x.chat.map(m=>readable(m,opts.includeHidden)?{...m,is_system:false}:{mes:""}),ids) };

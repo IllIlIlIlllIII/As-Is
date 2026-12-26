@@ -1,8 +1,9 @@
-import {profileRoles,jobRoles,caution,former,prioritize} from './npc.js?v=0803';
-import {decision,readable,importance} from "./policy.js?v=0803";
-import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=0803';
-import { canonical, closed, phases, tracked } from './lifecycle.js?v=0803';
-import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=0803';
+import {hasRelationCue,pair,relationLike,verifyRelation} from './relation.js?v=0804';
+import {profileRoles,jobRoles,caution,former,prioritize} from './npc.js?v=0804';
+import {decision,readable,importance} from "./policy.js?v=0804";
+import {splitPlans,absolute,latest,matchesQuote} from './scene.js?v=0804';
+import { canonical, closed, phases, tracked } from './lifecycle.js?v=0804';
+import { timeline, describeDays, findSkip, skipBlocked } from './time.js?v=0804';
 export { timeline, describeDays };
 
 export const types = ['현재', '부재', '인물', '장소', '설정', '인지', '일정', '사건'];
@@ -207,7 +208,7 @@ function clean(f) {
   if (Number.isFinite(f.due) && f.due >= 0) entry.due = f.due;
   return entry;
 }
-const version = f => ({ impact:f.impact, phase:f.phase, role:f.role, who:f.who, text: f.text, type: f.type, place: f.place, links: f.links, source: f.source, proof: f.proof, at: f.at, atProof: f.atProof, due: f.due, origin: f.origin });
+const version = f => ({ evidence:f.evidence, impact:f.impact, phase:f.phase, role:f.role, who:f.who, text: f.text, type: f.type, place: f.place, links: f.links, source: f.source, proof: f.proof, at: f.at, atProof: f.atProof, due: f.due, origin: f.origin });
 function write(db, old, entry) {
   if (!old) { db.facts.push(entry); return; }
   const keep = { key: old.key };
@@ -215,10 +216,11 @@ function write(db, old, entry) {
   // 같은 장소에 대한 갱신이면 사용자가 모아 둔 별칭을 잃지 않는다.
   if (norm(old.place) === norm(entry.place)) keep.links = uniq([...entry.links, ...old.links]).slice(0, 16);
   if (old.proof !== entry.proof && (old.phase !== entry.phase || old.text !== entry.text || old.source !== entry.source)) keep.prev = [version(old), ...(old.prev || [])].slice(0, 4);
-  for (const k of ['impact','phase','due', 'origin', 'at', 'atProof']) delete old[k];
+  for (const k of ['evidence','impact','phase','due', 'origin', 'at', 'atProof']) delete old[k];
   Object.assign(old, entry, keep);
 }
 function locate(db, entry) {
+  if(pair(entry))return db.facts.find(f=>pair(f)===pair(entry));
   const sk = slot(entry);
   const found = db.facts.find(x => sk && slot(x) === sk) || db.facts.find(x => x.key === entry.key && !(sk && slot(x)));
   if (found || sk || ['사건', '일정', '현재'].includes(entry.type)) return found;
@@ -230,6 +232,7 @@ function freeKey(db, entry) {
   return key;
 }
 const buried = (db, entry) => {
+  if(pair(entry))return db.blocked.includes(entry.key)||(db.tombs||[]).some(t=>t.pair===pair(entry));
   const sk = slot(entry);
   if (db.blocked.some(x => x === entry.key || x === sk)) return true;
   return (db.tombs || []).some(t => norm(t.who) === norm(entry.who) && similar(t.text, entry.text) >= 0.55);
@@ -317,6 +320,9 @@ export function merge(db, chat, ids, raw, range = false, flags = {}, review = fa
   for (const { entry, basis, quote, screenKey } of good) {
     if(approval && !review && entry.type==='현재' && entry.role!=='현 위치'){report.dropped++;continue;}
     if (basis === '추측') { report.dropped++; continue; }
+    const relation=!review&&relationLike(entry);
+    if(relation&&(!quote||entry.role==='관계'&&!hasRelationCue(quote)||!matchesQuote(chat[entry.source].mes,quote))){report.dropped++;report.issues.push('관계 원문 누락 · '+entry.key);continue;}
+    const relationRisk=relation?verifyRelation(entry,quote,[chat[entry.source].mes]):'';
     const map = aliases(next.facts), proof = entry.proof;
     let exact=next.facts.find(f=>f.key===entry.key);
     if(entry.phase && !exact && entry.who){
@@ -326,6 +332,7 @@ export function merge(db, chat, ids, raw, range = false, flags = {}, review = fa
     }
     if(review&&!exact){report.bad++;report.issues.push('연결할 일정 없음 · '+entry.key);continue;}
     let old=entry.phase ? exact : locate(next,entry);
+    if(old?.role==='관계' && (old.lock||entry.role!=='관계')){report.covered++;continue;}
     if(!review && closed(old) && tracked(entry) && !closed(entry) && entry.source>old.source) old=null;
     if(old && tracked(old) && !entry.phase && entry.type!=='사건') entry.phase=old.phase;
     if(review && (!old || !tracked(old) || !entry.phase || closed(old) || old.lock || old.phase===entry.phase)) continue;
@@ -344,7 +351,7 @@ export function merge(db, chat, ids, raw, range = false, flags = {}, review = fa
     if (old && !invalid(old, chat) && old.source > entry.source) { report.covered++; continue; }
     const unknown=speakers && entry.who && ![...speakers,...ids.flatMap(i=>[chat[i].name,chat[i].mes]),...next.facts.map(f=>f.who),...(next.dictionary||[]).map(pair=>pair[1])].some(t=>String(t||'').includes(entry.who));
     const risk = review ? "" : decision(approval,entry,old,basis,quote && matchesQuote(chat[entry.source].mes,quote));
-    const why = holds.get(screenKey) || holds.get(entry.source+'|'+entry.key) || (!review && approval && caution(entry,quote)) || (unknown ? '원문에서 인물 표기를 확인할 수 없어요' : '') || (entry.phase && old && (old.lock || basis==='대사' || flags[proof]?.length) ? '상태 변경 근거 확인' : '') || objection(next, chat, entry, old, basis, tl, map, flags[proof]?.some(n => sameName(n, entry.who, map))) || risk;
+    const why = relationRisk || holds.get(screenKey) || holds.get(entry.source+'|'+entry.key) || (!review && approval && caution(entry,quote)) || (unknown ? '원문에서 인물 표기를 확인할 수 없어요' : '') || (entry.phase && old && (old.lock || basis==='대사' || flags[proof]?.length) ? '상태 변경 근거 확인' : '') || objection(next, chat, entry, old, basis, tl, map, flags[proof]?.some(n => sameName(n, entry.who, map))) || risk;
     if (why === 'same') { report.covered++; continue; }
     if (why) {
       if(old)entry.key=old.key;
@@ -376,6 +383,7 @@ export function acceptHeld(db, chat, index) {
   const h=db.held[index];
   if(!h||invalid(h.entry,chat))throw Error('근거 원문이 바뀌었습니다');
   const old=h.entry.phase?db.facts.find(f=>f.key===h.entry.key):locate(db,h.entry);
+  if(buried(db,h.entry))throw Error('재수집 차단된 항목입니다.');
   if(old?.lock)throw Error('기존 항목 잠금을 먼저 해제하세요');
   if(old?.source>h.entry.source)throw Error('더 최신 근거가 있습니다');
   db.held.splice(index,1);
@@ -386,16 +394,18 @@ export function acceptHeld(db, chat, index) {
 }
 
 /** 캐릭터·페르소나에서 얻은 기본 설정. 채팅에서 확정된 내용과 사용자 수정이 항상 우선한다. */
-export function mergeCard(db, raw, mark) {
+export function mergeCard(db, raw, mark, sources=[]) {
   const data = parseReply(raw);
   if (!Array.isArray(data.changes) || data.complete !== true) throw Error('불완전한 분석 결과');
-  const good = data.changes.map(clean).filter(f => f && !['현재', '부재', '사건', '일정'].includes(f.type) && !['현 위치', '부재'].includes(f.role));
+  const good = data.changes.map(x=>{const f=clean(x);if(f&&relationLike(f))f.cardQuote=field(x.quote);return f;}).filter(f => f && !['현재', '부재', '사건', '일정'].includes(f.type) && !['현 위치', '부재'].includes(f.role));
   if (data.changes.length && !good.length) throw Error('기억 형식 오류');
   const next = structuredClone(db);
-  next.facts = next.facts.filter(f => f.origin !== 'card' || f.pin || f.lock);
+  next.facts = next.facts.filter(f => f.origin !== 'card' || f.pin || f.lock || f.role==='관계' && f.evidence);
   let applied = 0;
   for (const entry of good) {
     canonical(entry,next.dictionary);
+    if(relationLike(entry)&&verifyRelation(entry,entry.cardQuote,sources))continue;
+    delete entry.cardQuote;
     if (buried(next, entry) || locate(next, entry)) continue;
     next.facts.push({ ...entry, key: freeKey(next, entry), origin: 'card' });
     applied++;
@@ -674,9 +684,10 @@ export function readVerdict(raw, candidates, reply) {
 
 export function bury(db, f) {
   db.facts = db.facts.filter(x => x.key !== f.key);
+  if(db.held)db.held=db.held.filter(h=>h.entry.key!==f.key&&!(pair(f)&&pair(h.entry)===pair(f)));
   const id = slot(f) || f.key;
   if (!db.blocked.includes(id)) db.blocked.push(id);
-  (db.tombs ??= []).push({ id, who: f.who, text: f.text });
+  (db.tombs ??= []).push({ id, who: f.who, text: f.text, pair:pair(f) });
 }
 export function unblock(db, id) {
   db.blocked = db.blocked.filter(x => x !== id);
@@ -686,6 +697,7 @@ export function duplicates(db) {
   const list = db.facts.slice(-600), out = [];
   for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
     const a = list[i], b = list[j];
+    if ((pair(a)||pair(b))&&pair(a)!==pair(b))continue;
     if (norm(a.who) !== norm(b.who) || (slot(a) && slot(b)) || a.type === '사건' !== (b.type === '사건')) continue;
     const score = similar(a.text, b.text);
     if (score >= 0.55) out.push({ a: a.key, b: b.key, score });
@@ -720,7 +732,7 @@ export function importData(db, data, chat) {
     next.facts.push({ ...entry, pin: !!f.pin, lock: !!f.lock }); added++;
   }
   for (const id of Array.isArray(data.blocked) ? data.blocked : []) if (typeof id === 'string' && !next.blocked.includes(id)) next.blocked.push(id);
-  for (const t of Array.isArray(data.tombs) ? data.tombs : []) if (field(t?.id) && field(t?.text)) (next.tombs ??= []).push({ id: t.id, who: field(t.who), text: t.text });
+  for (const t of Array.isArray(data.tombs) ? data.tombs : []) if (field(t?.id) && field(t?.text)) (next.tombs ??= []).push({ id: t.id, who: field(t.who), text: t.text, pair:field(t.pair) });
   Object.defineProperty(next, 'report', { value: { added, skipped }, enumerable: false });
   return next;
 }

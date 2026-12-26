@@ -1,15 +1,16 @@
-import {selectPrompt,profileRoles} from './npc.js?v=0803';
-import {payload,COLLECT,CARD,REVIEW} from './collection.js?v=0803';
-import {persist} from './storage.js?v=0803';
-import {readable,copyLegacy,fromCompanion} from "./policy.js?v=0803";
-import {latest} from './scene.js?v=0803';
-import * as sheet from './sheet.js?v=0803';
-import * as charm from './charm.js?v=0803';
-import {closed,tracked,phases,rename} from './lifecycle.js?v=0803';
-import * as jev from './jev.js?v=0803';
-import * as core from './core.js?v=0803';
-import { JUDGE, retryHint } from './prompts.js?v=0803';
-import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=0803';
+import {pair} from './relation.js?v=0804';
+import {selectPrompt,profileRoles} from './npc.js?v=0804';
+import {payload,COLLECT,CARD,REVIEW} from './collection.js?v=0804';
+import {persist} from './storage.js?v=0804';
+import {readable,copyLegacy,fromCompanion} from "./policy.js?v=0804";
+import {latest} from './scene.js?v=0804';
+import * as sheet from './sheet.js?v=0804';
+import * as charm from './charm.js?v=0804';
+import {closed,tracked,phases,rename} from './lifecycle.js?v=0804';
+import * as jev from './jev.js?v=0804';
+import * as core from './core.js?v=0804';
+import { JUDGE, retryHint } from './prompts.js?v=0804';
+import { embedSource, syncIndex, searchIndex, dropIndex } from './search.js?v=0804';
 
 const { roles, types, slot, invalid, fresh, stamp, status: stateOf, describeDays } = core;
 const ctx = () => SillyTavern.getContext(), c = ctx();
@@ -226,7 +227,7 @@ function check() {
   if (busy || writing) throw Error('다른 작업을 처리하고 있어요');
 }
 async function edit(fn) {
-  check(); const next = structuredClone(db()); delete next.undo; fn(next); core.refreshStale(next, ctx().chat); await save(next);
+  check(); const next = structuredClone(db()); delete next.undo; fn(next); core.refreshStale(next, ctx().chat); if(!await save(next))throw Error("채팅 변경으로 저장을 확인하지 못했어요.");
 }
 
 /* ───────── 주입 ───────── */
@@ -378,7 +379,7 @@ async function analyzeCard() {
     const raw = await ask('카드 분석', opts.profile, CARD, {...input,dictionary:db().dictionary||[]}, opts.reply, stopper.signal);
     if (id() !== key || ctx().chatMetadata.asIsNext !== was) throw Error('채팅 변경으로 분석 취소');
     const prev = structuredClone(db()); delete prev.undo;
-    const next = core.mergeCard(prev, raw, cardMark(input));
+    const next = core.mergeCard(prev,raw,cardMark(input),[input.user.persona,...input.characters.flatMap(a=>[a.description,a.personality,a.scenario])]);
     await save(next); status = '카드에서 기본 설정 ' + next.report.applied + '건 추가'; toastr.success(status, 'As Is');
   } finally { busy = ''; stopper = null; refresh(); }
 }
@@ -438,6 +439,7 @@ async function regenerate(entry) {
 /* ───────── 화면 ───────── */
 
 function editor(old) {
+  const back=tab==='관계'?'관계':'기억';
   check(); tab = '편집'; dlg.replaceChildren(); const key = id(), was = ctx().chatMetadata.asIsNext;
   elm(dlg, 'b', old ? '기억 수정' : '기억 추가');
   const row = elm(dlg, 'section');
@@ -449,6 +451,7 @@ function editor(old) {
   const place = labeled('장소', l => elm(l, 'input', '', { placeholder: '장소 대표명', value: old?.place || '' }));
   const body = labeled('내용', l => elm(l, 'textarea', '', { rows: 4, placeholder: '확정된 사실', value: old?.text || '' }));
   const links = labeled('연결어 · 쉼표로 구분', l => elm(l, 'input', '', { placeholder: '인물, 장소, 별칭', value: old?.links.join(', ') || '' }));
+  if(old?.role==='관계')elm(row,'small','인물에는 한 명, 연결어에는 상대방 이름을 넣으세요. 관계 내용은 아래 저장 버튼으로 확정됩니다.');
   const phase=labeled('일정·상태',l=>select(l,[['','상태 없음'],...phases.map(k=>[k,k])],old?.phase||''));
   const due = labeled('기간 · 지금부터 며칠 (부재·일정, 비워도 됨)', l => elm(l, 'input', '', { type: 'number', min: 0, value: old?.due ?? '' }));
   elm(dlg, 'small', '직접 수정하면 자동 변경을 잠급니다. 별칭 항목은 장소 또는 인물에 대표명을, 연결어에 별칭을 넣으세요.');
@@ -469,12 +472,16 @@ function editor(old) {
         else if(next.type!=='부재')next.type='일정';
       }
       if (!closed(next) && due.value !== '' && Number(due.value) >= 0) next.due = Number(due.value);
+      const rel=pair(next);
+      if(rel&&d.facts.some(x=>pair(x)===rel))throw Error('두 사람의 관계가 이미 있어요. 기존 항목을 수정하세요.');
+      if(rel)for(const t of d.tombs||[])if(t.pair===rel)core.unblock(d,t.id);
+      if(d.held)d.held=d.held.filter(h=>h.entry.key!==old?.key&&h.entry.key!==k&&!(rel&&pair(h.entry)===rel));
       d.facts.push(next);
       if (d.held && sk) d.held = d.held.filter(h => slot(h.entry) !== sk);
     });
-    tab = '기억'; filter = ''; only = ''; query = ''; render();
+    tab = back; filter = ''; only = ''; query = ''; status=k+' 저장 완료 · 자동 변경 잠금'; render();
   });
-  btn(p, '취소', () => { tab = '기억'; render(); });
+  btn(p, '취소', () => { tab = back; render(); });
 }
 function source(a, f) {
   const chat = ctx().chat, real = core.resolve(f, chat);
@@ -754,13 +761,28 @@ const views = {
   },
   관계(p) {
     const groups = new Map(), chat = ctx().chat, tl = core.clock(db(), chat);
-    for (const f of db().facts) for (const k of [f.place && '장소 · ' + f.place, f.who && '인물 · ' + f.who].filter(Boolean)) {
-      if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f);
+    for(const f of db().facts){
+      const keys=f.role==='관계'?['인물 관계']:[f.place&&'장소 · '+f.place,f.who&&'인물 · '+f.who].filter(Boolean);
+      if(!keys.length)keys.push('미분류');
+      for(const k of keys){if(!groups.has(k))groups.set(k,[]);groups.get(k).push(f);}
     }
-    elm(p, 'small', groups.size ? '항목을 누르면 수정할 수 있어요.' : '기억에서 인물과 장소를 지정하거나 새로 수집하세요.');
-    for (const [k, items] of [...groups].sort((a, b) => a[0].localeCompare(b[0], 'ko'))) {
-      const card = elm(dlg, 'article'); elm(card, 'b', k);
-      for (const f of items) { const row = elm(card, 'div'); btn(row, f.role || '기타', () => editor(f)); elm(row, 'span', ' ' + (stateOf(f, chat, tl).state === 'ok' ? '' : '⚠ ') + f.key + ' · ' + f.text); }
+    elm(p,'small','원문에서 확인한 관계는 자동으로 등록됩니다. 직접 수정한 항목은 잠금 처리돼요. 삭제하면 기억과 주입에서도 제외됩니다.');
+    for (const [k,items] of [...groups].sort(([a],[b])=>Number(b==='인물 관계')-Number(a==='인물 관계')||a.localeCompare(b,'ko'))){
+      const card=elm(dlg,'article');elm(card,'b',k);
+      for(const f of items){
+        const row=elm(card,'div');
+        btn(row,f.role||'기타',()=>editor(f));
+        elm(row,'span',' '+(stateOf(f,chat,tl).state==='ok'?'':'⚠ ')+f.key+' · '+f.text+(f.lock?' · 잠금':''));
+        btn(row,'수정',()=>editor(f));
+        btn(row,'삭제',async()=>{
+          if(!confirm(f.key+' — '+f.text+'\n기억과 주입에서 삭제하고 재수집을 차단할까요?'+(pair(f)?' 이 두 사람의 관계 전체에 적용됩니다.':'')))return;
+          if(!db().facts.includes(f))throw Error('기억이 바뀌었어요. 다시 열어주세요.');
+          await edit(d=>core.bury(d,f));
+          status=f.key+' 삭제 완료';render();
+        });
+        if(f.evidence)elm(row,'small','근거 · '+f.evidence);
+        if(f.role==='관계')source(row,f);
+      }
     }
   },
   수집(p) {
