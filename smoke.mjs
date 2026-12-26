@@ -62,7 +62,16 @@ const input = dlg.querySelectorAll('input'), area = dlg.querySelectorAll('textar
 input[0].value = '에밀리 근무지'; input[1].value = '에밀리'; input[2].value = '본가'; input[3].value = '부모님 댁'; sel[0].value = '인물'; sel[1].value = '근무지'; area[0].value = '본가 전속';
 await click('저장'); assert.deepEqual(errors, []);
 const search = dlg.querySelectorAll('input')[0]; search.value = '없는인물'; search.oninput(); assert.equal(dlg.querySelectorAll('article').length, 0);
-await click('관계'); await click('근무지'); await click('취소');
+await click('관계');
+await click('장소');
+assert.ok(dlg.all().some(e=>e.tag==='strong'&&e.textContent==='본가'));
+await click('인물');
+const relSearch=dlg.querySelectorAll('input')[0];
+relSearch.value='검색 결과 없음';relSearch.oninput();
+assert.equal(dlg.querySelectorAll('article').length,0);
+relSearch.value='에밀리';relSearch.oninput();
+assert.ok(dlg.all().some(e=>e.className==='rel-body'&&e.textContent==='본가 전속'));
+await click('전체');await click('근무지'); await click('취소');
 ctx.chat.push({ mes: '세 달 뒤 부모님 댁에 들렀다', is_user: true }); await handlers.MESSAGE_SENT();
 assert.match(ctx.prompts.as_is_next, /에밀리/);
 await handlers.CHAT_COMPLETION_PROMPT_READY({ chat: [{ content: ctx.prompts.as_is_next }], dryRun: false });

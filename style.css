@@ -156,3 +156,31 @@
 #asis :is(button,summary,label,pre){white-space:pre-wrap!important;overflow-wrap:anywhere}
 #asis .nav button{white-space:nowrap!important}
 #send_form button#asis-badge[hidden],button#asis-badge[hidden]{display:none!important}
+
+/* Relationship directory */
+#asis .rel-panel{display:block;border:0;padding:10px 0 0}
+#asis .rel-panel input[type=search]{background:var(--paper)!important;min-width:0;width:100%}
+#asis .rel-filters{display:flex;gap:4px;flex-wrap:wrap;margin:10px 0 14px}
+#asis .rel-filters button{font-size:13px!important;white-space:nowrap!important;padding:5px 9px!important;min-height:34px;border:0!important;background:transparent!important;color:var(--muted)!important;border-radius:20px!important}
+#asis .rel-filters button.on{background:var(--accent)!important;color:var(--paper)!important}
+#asis article.rel-card{display:block;overflow:hidden;padding:0;margin:0 0 14px;border-radius:15px}
+#asis .rel-card div{box-sizing:border-box;min-width:0;white-space:normal}
+#asis .rel-head{display:flex;align-items:center;gap:9px;padding:13px 15px;background:linear-gradient(105deg,var(--tint),var(--paper));border-bottom:1px solid var(--line)}
+#asis .rel-head strong{font-size:18px;letter-spacing:-.3px;overflow-wrap:anywhere}
+#asis .rel-head small{margin-left:auto;white-space:nowrap;flex:none;font-size:13px!important}
+#asis .rel-head span{color:var(--accent);font-size:12px;font-weight:700;flex:none}
+#asis .rel-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 8px;padding:9px 14px 14px}
+#asis .rel-row+.rel-row{border-top:1px solid var(--line)}
+#asis .rel-meta,#asis .rel-actions{display:flex;align-items:center;gap:5px}
+#asis .rel-meta{flex-wrap:wrap}
+#asis .rel-card button.rel-label{background:transparent!important;color:var(--accent)!important;border:none!important;box-shadow:none!important;min-height:30px;padding:0!important;text-align:left;font-size:14px!important;font-weight:700}
+#asis .rel-meta span{background:var(--wash);color:var(--muted);font-size:12px;padding:2px 6px;border-radius:6px}
+#asis .rel-meta .rel-warning{background:#fff2d6;color:#874707}
+#asis .rel-actions button{font-size:13px!important;border:0!important;color:var(--muted)!important;background:transparent!important;min-width:40px;min-height:38px;padding:5px!important;white-space:nowrap!important;box-shadow:none!important}
+#asis .rel-actions button:last-child{color:#b23b4d!important}
+#asis .rel-actions button:hover,#asis .rel-actions button:active{background:var(--wash)!important}
+#asis .rel-row>:is(.rel-body,small,details){grid-column:1/-1;min-width:0;overflow-wrap:anywhere}
+#asis .rel-row .rel-body{font-size:16px!important;line-height:1.6!important;white-space:pre-line;word-break:keep-all;color:var(--ink)}
+#asis .rel-row details{margin:0}
+@media(prefers-color-scheme:dark){#asis .rel-actions button:last-child{color:#ff9aa6!important}}
+@media(max-width:390px){#asis .rel-filters button{padding:5px 6px!important}#asis .rel-row{padding-inline:11px}}

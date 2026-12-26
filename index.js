@@ -33,6 +33,7 @@ const $ = s => document.querySelector(s);
 const pending = () => core.pending(db(), ctx().chat,opts.includeHidden);
 const dlg = document.body.appendChild(document.createElement('dialog')); dlg.id = 'asis';
 
+let relMode='전체',relQuery='';
 let tab = '기억', query = '', filter = '', only = '', shown = 60, status = '', timer;
 let busy = '', writing = false, stopper = null, stopAll = false;
 let last = null, version = 0, running = null, preparing = 0, notice = '';
@@ -479,6 +480,7 @@ function editor(old) {
       d.facts.push(next);
       if (d.held && sk) d.held = d.held.filter(h => slot(h.entry) !== sk);
     });
+    if(back==='관계'){relQuery='';relMode='전체';}
     tab = back; filter = ''; only = ''; query = ''; status=k+' 저장 완료 · 자동 변경 잠금'; render();
   });
   btn(p, '취소', () => { tab = back; render(); });
@@ -760,30 +762,65 @@ const views = {
     draw();
   },
   관계(p) {
-    const groups = new Map(), chat = ctx().chat, tl = core.clock(db(), chat);
-    for(const f of db().facts){
-      const keys=f.role==='관계'?['인물 관계']:[f.place&&'장소 · '+f.place,f.who&&'인물 · '+f.who].filter(Boolean);
-      if(!keys.length)keys.push('미분류');
-      for(const k of keys){if(!groups.has(k))groups.set(k,[]);groups.get(k).push(f);}
-    }
-    elm(p,'small','원문에서 확인한 관계는 자동으로 등록됩니다. 직접 수정한 항목은 잠금 처리돼요. 삭제하면 기억과 주입에서도 제외됩니다.');
-    for (const [k,items] of [...groups].sort(([a],[b])=>Number(b==='인물 관계')-Number(a==='인물 관계')||a.localeCompare(b,'ko'))){
-      const card=elm(dlg,'article');elm(card,'b',k);
-      for(const f of items){
-        const row=elm(card,'div');
-        btn(row,f.role||'기타',()=>editor(f));
-        elm(row,'span',' '+(stateOf(f,chat,tl).state==='ok'?'':'⚠ ')+f.key+' · '+f.text+(f.lock?' · 잠금':''));
-        btn(row,'수정',()=>editor(f));
-        btn(row,'삭제',async()=>{
-          if(!confirm(f.key+' — '+f.text+'\n기억과 주입에서 삭제하고 재수집을 차단할까요?'+(pair(f)?' 이 두 사람의 관계 전체에 적용됩니다.':'')))return;
-          if(!db().facts.includes(f))throw Error('기억이 바뀌었어요. 다시 열어주세요.');
-          await edit(d=>core.bury(d,f));
-          status=f.key+' 삭제 완료';render();
-        });
-        if(f.evidence)elm(row,'small','근거 · '+f.evidence);
-        if(f.role==='관계')source(row,f);
+    const chat=ctx().chat,tl=core.clock(db(),chat);
+    p.className='rel-panel';
+    const search=elm(p,'input','',{type:'search',placeholder:'이름, 장소, 내용 검색',value:relQuery});
+    search.setAttribute('aria-label','관계 검색');
+    const filters=elm(p,'div','',{className:'rel-filters'});
+    const list=elm(p,'div','',{className:'rel-list'});
+    const modes=['전체','관계만','인물','장소','확인 필요'];
+    const controls=modes.map(mode=>btn(filters,mode,()=>{relMode=mode;draw()}));
+    function draw(){
+      controls.forEach((b,i)=>{b.className=modes[i]===relMode?'on':'';b.setAttribute('aria-pressed',String(modes[i]===relMode))});
+      list.replaceChildren();
+      const groups=new Map(),q=relQuery.trim().toLowerCase();
+      for(const f of db().facts){
+        const state=stateOf(f,chat,tl);
+        if(relMode==='확인 필요'&&state.state==='ok')continue;
+        if(q&&![f.who,f.place,f.role,f.key,f.text,...f.links].join(' ').toLowerCase().includes(q))continue;
+        const kind=relMode==='장소'?'장소':relMode==='인물'?'인물':f.role==='관계'?'관계만':f.who?'인물':f.place?'장소':'기타';
+        if(relMode==='관계만'&&kind!=='관계만')continue;
+        const name=kind==='인물'?f.who:kind==='장소'?f.place:kind==='관계만'?'인물 관계':'미분류';
+        if(!name)continue;
+        const id=kind+'|'+name;
+        if(!groups.has(id))groups.set(id,{name,kind,items:[]});
+        groups.get(id).items.push({f,state});
+      }
+      if(!groups.size)elm(list,'small','표시할 항목이 없어요.');
+      for(const {name,kind,items} of [...groups.values()].sort((a,b)=>modes.indexOf(a.kind)-modes.indexOf(b.kind)||a.name.localeCompare(b.name,'ko'))){
+        const card=elm(list,'article','',{className:'rel-card'});
+        const head=elm(card,'div','',{className:'rel-head'});
+        if(kind==='인물'||kind==='장소')elm(head,'span',kind);
+        elm(head,'strong',name);elm(head,'small',items.length+'건');
+        for(const {f,state} of items){
+          const row=elm(card,'div','',{className:'rel-row'});
+          const meta=elm(row,'div','',{className:'rel-meta'});
+          let label=f.role;
+          if(f.role==='관계')label=pair(f)?[f.who,f.links.find(a=>a!==f.who)].join(' · '):f.key;
+          if(!label||label==='기타')label=(f.who&&f.key.startsWith(f.who+' ')?f.key.slice(f.who.length).trim():f.key)||f.type;
+          if(kind==='장소'&&f.who&&f.role!=='관계')label=f.who+' · '+label;
+          const editItem=()=>editor(f);
+          btn(meta,label,editItem).className='rel-label';
+          if(f.lock)elm(meta,'span','잠금');
+          if(state.state!=='ok')elm(meta,'span',state.note||'확인 필요',{className:'rel-warning'});
+          const actions=elm(row,'div','',{className:'rel-actions'});
+          btn(actions,'수정',editItem).setAttribute('aria-label',f.key+' 수정');
+          btn(actions,'삭제',async()=>{
+            if(!confirm(f.key+' — '+f.text+'\n기억과 주입에서 삭제하고 재수집을 차단할까요?'+(pair(f)?' 이 두 사람의 관계 전체에 적용됩니다.':'')))return;
+            if(!db().facts.includes(f))throw Error('기억이 바뀌었어요. 다시 열어주세요.');
+            await edit(d=>core.bury(d,f));
+            status=f.key+' 삭제 완료';render();
+          }).setAttribute('aria-label',f.key+' 삭제');
+          const prefix=label+' — ';
+          const content=f.text.startsWith(prefix)?f.text.slice(prefix.length):f.text;
+          elm(row,'div',content,{className:'rel-body'});
+          if(f.evidence)elm(row,'small','근거 · '+f.evidence);
+          if(f.role==='관계')source(row,f);
+        }
       }
     }
+    search.oninput=()=>{relQuery=search.value;draw()};
+    draw();
   },
   수집(p) {
     const x = ctx(), wait = pending(), ids = wait.slice(0, opts.step), profile = (x.extensionSettings.connectionManager?.profiles || []).find(a => a.id === opts.profile);
@@ -1043,6 +1080,7 @@ dlg.onclose = () => { migration?.close(); picker?.close(); if (tab === '편집')
 
 const ev = c.eventTypes, on = (name, fn) => { if (name) c.eventSource.on(name, fn); };
 on(ev.CHAT_CHANGED, () => {
+  relMode='전체';relQuery='';
   rememberChat(true);
   expanded.clear(); clearTimeout(timer); stop(); dlg.close(); records = []; checks = []; retried = ''; query = ''; last = null; status = ''; notice = ''; shown = 60;
   put('as_is_next', ''); put('as_is_next_fix', '');

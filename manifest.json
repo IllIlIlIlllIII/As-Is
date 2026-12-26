@@ -1,10 +1,10 @@
 {
-  "display_name": "As Is · Next",
+  "display_name": "As Is",
   "loading_order": 60,
   "js": "index.js",
   "css": "style.css",
-  "author": "As Is · Next",
-  "version": "0.8.0-preview.4",
+  "author": "As Is",
+  "version": "0.8.0-preview.5",
   "minimum_client_version": "1.13.0",
   "auto_update": false,
   "requires": [],
