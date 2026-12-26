@@ -44,7 +44,7 @@ let records = [], checks = [], judging = false, retried = '';
 function elm(parent, tag, label = '', attrs = {}) {
   const el = document.createElement(tag); el.textContent = label; Object.assign(el, attrs); parent.append(el); return el;
 }
-const btn = (p, t, fn, on = false) => elm(p, 'button', t, { type: 'button', className: on ? 'on' : '', onclick: async () => { try { await fn(); } catch (e) { error(e); } } });
+const btn = (p, t, fn, on = false) => elm(p, 'button', t, { type: 'button', className: on ? 'on' : /^(삭제|삭제 범위 확인|거절|목록에서 제거)$/.test(t)?'danger':/^(저장|지금 수집|다음 구간 수집|마지막 답변 검사|승인|받아들이기|저장하고 켜기)$/.test(t)?'primary':'', onclick: async () => { try { await fn(); } catch (e) { error(e); } } });
 const error = e => { status = e.message; toastr.error(status, 'As Is'); refresh(); };
 const saveOpts = () => ctx().saveSettingsDebounced();
 let picker;
@@ -441,7 +441,7 @@ async function regenerate(entry) {
 
 function editor(old) {
   const back=tab==='관계'?'관계':'기억';
-  check(); tab = '편집'; dlg.replaceChildren(); const key = id(), was = ctx().chatMetadata.asIsNext;
+  check(); tab = '편집'; dlg.dataset.page=tab;dlg.scrollTop=0; dlg.replaceChildren(); const key = id(), was = ctx().chatMetadata.asIsNext;
   elm(dlg, 'b', old ? '기억 수정' : '기억 추가');
   const row = elm(dlg, 'section');
   const labeled = (t, make) => { const l = elm(row, 'label', t); l.className = 'field'; return make(l); };
@@ -506,11 +506,11 @@ function factCard(parent, f, tl) {
   if (tracked(live)&&!closed(live)) btn(a,'상태 변경',()=>editor(f));
   elm(a, 'small', [f.type, f.origin === 'card' ? '카드' : f.source == null ? '직접 입력' : '#' + f.source, st.state === 'ok' ? '' : st.note, st.days ? describeDays(st.days) + ' 전' : '', Number.isFinite(f.due) ? '기간 ' + f.due + '일' : ''].filter(Boolean).join(' · '));
   elm(a, 'div', (core.resolve(f, chat) || f).text); source(a, f);
-  if (f.links.length) elm(a, 'small', f.links.join(' · ')); elm(a, 'div');
-  for (const [k, t] of [['pin', '고정'], ['lock', '잠금']]) btn(a, t, () => edit(d => { d.facts.find(x => x.key === f.key)[k] = !f[k]; }), f[k]);
-  if (st.state === 'unsure') btn(a, '지금도 유효', () => edit(d => { const x = d.facts.find(x => x.key === f.key); x.at = chat.length - 1; x.atProof = stamp(chat.at(-1)); delete x.source; delete x.proof; delete x.due; }));
-  btn(a, '수정', () => editor(f));
-  btn(a, '삭제', () => confirm('삭제하고 같은 내용의 재수집을 막을까요?') && edit(d => core.bury(d, f)));
+  if (f.links.length) elm(a, 'small', f.links.join(' · ')); const actions=elm(a,'div','',{className:'fact-actions'});
+  for (const [k, t] of [['pin', '고정'], ['lock', '잠금']]) btn(actions, t, () => edit(d => { d.facts.find(x => x.key === f.key)[k] = !f[k]; }), f[k]);
+  if (st.state === 'unsure') btn(actions, '지금도 유효', () => edit(d => { const x = d.facts.find(x => x.key === f.key); x.at = chat.length - 1; x.atProof = stamp(chat.at(-1)); delete x.source; delete x.proof; delete x.due; }));
+  btn(actions, '수정', () => editor(f));
+  btn(actions, '삭제', () => confirm('삭제하고 같은 내용의 재수집을 막을까요?') && edit(d => core.bury(d, f)));
 }
 function download(name, data) {
   const a = document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
@@ -826,16 +826,8 @@ const views = {
     const x = ctx(), wait = pending(), ids = wait.slice(0, opts.step), profile = (x.extensionSettings.connectionManager?.profiles || []).find(a => a.id === opts.profile);
     if (busy) btn(p, '멈추기', stop);
     else {
-      btn(p,'참메모리 · 참결 가져오기',()=>importCharm());
-      const files=elm(p,'input','',{type:'file',accept:'.json,application/json',multiple:true,hidden:true});
-      btn(p,'참메모리 JSON 선택',()=>files.click());
-      files.onchange=async()=>{
-        const key=id(),meta=ctx().chatMetadata;
-        try{
-          const data=await Promise.all([...files.files].map(async f=>JSON.parse((await f.text()).replace(/^\uFEFF/,''))));
-          if(data.length&&key===id()&&meta===ctx().chatMetadata)await importCharm(data);
-        }catch(e){error(e instanceof SyntaxError?Error('JSON 형식이 올바르지 않아요'):e)}finally{files.value=''}
-      };
+      elm(p,'b','미수집 '+wait.length+'개');
+      elm(p,'small',profile?.name||'수집 프로필을 선택하세요');
       btn(p, '다음 구간 수집', () => collect());
       if (wait.length > opts.step) btn(p, '남은 구간 모두', collectAll);
       btn(p, '캐릭터·페르소나 분석', analyzeCard);
@@ -844,6 +836,17 @@ const views = {
         elm(dlg,'small','이 채팅의 자동 수집은 잠시 멈췄어요. 직접 수집에 성공하면 기존 설정으로 돌아갑니다.');
         btn(p,'수집 일시정지 해제',()=>edit(d=>{delete d.collectionPaused}));
       }
+      const imports=elm(dlg,'details');elm(imports,'summary','다른 기억 가져오기');
+      btn(imports,'참메모리 · 참결 가져오기',()=>importCharm());
+      const files=elm(imports,'input','',{type:'file',accept:'.json,application/json',multiple:true,hidden:true});
+      btn(imports,'참메모리 JSON 선택',()=>files.click());
+      files.onchange=async()=>{
+        const key=id(),meta=ctx().chatMetadata;
+        try{
+          const data=await Promise.all([...files.files].map(async f=>JSON.parse((await f.text()).replace(/^\uFEFF/,''))));
+          if(data.length&&key===id()&&meta===ctx().chatMetadata)await importCharm(data);
+        }catch(e){error(e instanceof SyntaxError?Error('JSON 형식이 올바르지 않아요'):e)}finally{files.value=''}
+      };
       const reset=elm(dlg,'details');
       elm(reset,'summary','수집 기억 전체 삭제');
       elm(reset,'small','이 채팅에서 수집한 기억과 카드 분석 결과를 지웁니다. 직접 작성·수정한 기억과 가져온 자료는 기본으로 남깁니다.');
@@ -939,6 +942,8 @@ const views = {
     if (notice) elm(dlg, 'small', '⚠ ' + notice);
     if(opts.selectSource)elm(dlg,'small','AI 원문 선별은 실제 생성 기록에서 확인하세요.');
     if (opts.embed) elm(dlg, 'small', '미리보기는 이름 검색만 반영해요. 임베딩으로 찾은 기억은 아래 생성 기록에서 확인하세요.');
+    const meter=elm(p,'progress','',{max:opts.budget,value:last?.tokens||0});
+    meter.setAttribute('aria-label','주입 토큰 사용량');
     elm(dlg, 'pre', last?.prompt || '선택된 기억 없음');
     const inspect=(box,r)=>{
       const search=elm(box,'input','',{type:'search',placeholder:'이름 · 항목명 · 근거 번호로 선택 사유 찾기'});
@@ -950,7 +955,7 @@ const views = {
       };
       search.oninput=draw;draw();
     };
-    inspect(dlg,last);
+    const reasons=elm(dlg,'details');elm(reasons,'summary','선택 및 제외 사유');inspect(reasons,last);
     records.forEach((r, i) => {
       const d = elm(dlg, 'details'); elm(d, 'summary', (i ? '' : '최근 생성 · ') + r.time + ' · ' + r.tokens + ' 토큰 · ' + (!r.prompt ? '선택 없음' : r.sent === null ? '확장 등록까지만 확인' : r.sent ? '최종 프롬프트에 포함됨' : '최종 프롬프트에서 빠짐'));
       elm(d, 'pre', r.prompt || '선택 없음'); inspect(d,r);
@@ -962,6 +967,7 @@ const views = {
   검사(p) {
     btn(p, '마지막 답변 검사', () => judge(false));
     elm(dlg, 'small', opts.judge ? '답변마다 관련 제약이 있을 때만 검사합니다.' : '자동 검사는 꺼져 있어요. 설정에서 켤 수 있습니다.');
+    if(!checks.length)elm(dlg,'div','이 채팅에서 아직 검사한 답변이 없어요.',{className:'empty-check'});
     for (const k of checks) {
       const a = elm(dlg, 'article'); if (k.conflicts.length && !k.closed) a.className = 'warn';
       elm(a, 'b', '#' + k.at + ' · ' + k.state); elm(a, 'small', k.time);
@@ -1067,12 +1073,16 @@ const views = {
   },
 };
 function render() {
-  dlg.replaceChildren(); const nav = elm(dlg, 'section'); nav.className = 'nav';
-  elm(nav, 'b', 'As Is');
-  for (const t of Object.keys(views)) btn(nav, t, async () => { tab = t; if (t === '주입') await inject(); render(); }, tab === t);
+  dlg.dataset.page=tab; dlg.replaceChildren(); const nav = elm(dlg, 'section'); nav.className = 'nav';
+  const brand=elm(nav,'b','As Is');
+  elm(brand,'span',db().worldName||'현재 채팅');
+  elm(brand,'small','기억 '+db().facts.length+'개');
+  for (const t of Object.keys(views)) btn(nav, t, async () => { tab = t; dlg.scrollTop=0; if (t === '주입') await inject(); render(); }, tab === t);
   btn(nav, '✕', () => dlg.close());
-  if(tab!=='설정')elm(dlg, 'small', busy ? busy + '…' : status || '현재 채팅 · 기억 ' + db().facts.length + '개');
-  views[tab](elm(dlg, 'section'));
+  const titles={세계:'세계선과 기본 설정',기억:'기억 보관함',관계:'인물과 장소',수집:'기억 수집',주입:'주입 미리보기',검사:'답변 검사',설정:'확장 설정'};
+  elm(dlg,'strong',titles[tab],{className:'page-title'});
+  if(busy||status)elm(dlg,'small',busy?busy+'…':status,{className:'notice'});
+  views[tab](elm(dlg,'section','',{className:'page-tools'}));
 }
 dlg.onclose = () => { migration?.close(); picker?.close(); if (tab === '편집') tab = '기억'; };
 
